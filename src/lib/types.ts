@@ -1,0 +1,216 @@
+export type Platform = "meta" | "google";
+export type Channel = Platform | "other";
+
+export type RangeKey = "7d" | "14d" | "30d" | "mtd" | "last_month";
+
+export interface DateRange {
+  key: RangeKey;
+  label: string;
+  since: string; // YYYY-MM-DD, inclusive, in APP_TIMEZONE
+  until: string; // YYYY-MM-DD, inclusive
+  days: number;
+}
+
+export interface ClientTargets {
+  /** Target cost per real (GHL) lead. Drives most of the directions. */
+  cpl: number;
+  /** Monthly ad budget across Meta + Google, for pacing. */
+  monthlyBudget?: number;
+  /** Share of leads that should book an appointment (0-1). Default 0.4. */
+  bookingRate?: number;
+  /** Share of appointments that should show (0-1). Default 0.65. */
+  showRate?: number;
+  /** Minimum acceptable return on ad spend (revenue / spend). */
+  minRoas?: number;
+}
+
+export interface ClientConfig {
+  slug: string;
+  name: string;
+  /** Generate realistic sample data instead of calling the APIs. */
+  demo?: boolean;
+  currency?: string; // ISO code, default GBP
+  metaAdAccountId?: string; // "act_123..." or "123..."
+  googleAdsCustomerId?: string; // "123-456-7890"
+  ghlLocationId?: string; // GHL sub-account (location) id
+  targets: ClientTargets;
+  /** Meta action types that count as a lead. Default: "lead" (all lead types). */
+  metaLeadActionTypes?: string[];
+}
+
+export type SourceState = "live" | "demo" | "off" | "error";
+export interface SourceStatus {
+  state: SourceState;
+  message?: string;
+}
+
+export interface AdCampaign {
+  platform: Platform;
+  id: string;
+  name: string;
+  status: string;
+  dailyBudget?: number;
+  spend: number;
+  impressions: number;
+  clicks: number;
+  /** Leads / conversions the ad platform claims. */
+  platformLeads: number;
+  frequency?: number; // Meta
+  searchImpressionShare?: number; // Google, 0-1
+  budgetLostIS?: number; // Google, 0-1
+  rankLostIS?: number; // Google, 0-1
+}
+
+export interface DailyAdPoint {
+  date: string;
+  platform: Platform;
+  spend: number;
+  platformLeads: number;
+}
+
+export interface Lead {
+  id: string; // GHL contact id
+  name: string;
+  phone?: string;
+  email?: string;
+  createdAt: string; // ISO
+  channel: Channel;
+  sourceLabel: string;
+  /** utm_campaign / campaign id captured by GHL, used to match ad campaigns. */
+  campaignRef?: string;
+}
+
+export type OppStatus = "open" | "won" | "lost" | "abandoned";
+export interface Opportunity {
+  id: string;
+  contactId?: string;
+  name: string;
+  status: OppStatus;
+  value: number;
+  pipeline: string;
+  stage: string;
+  stageIndex: number; // position of the stage in its pipeline, 0 = first
+  createdAt: string;
+  lastStageChangeAt?: string;
+  lastStatusChangeAt?: string;
+}
+
+export interface Appointment {
+  id: string;
+  contactId?: string;
+  startTime: string; // ISO
+  status: string; // new | confirmed | cancelled | showed | noshow | invalid
+}
+
+export interface AdSourceData {
+  campaigns: AdCampaign[];
+  daily: DailyAdPoint[];
+  status: SourceStatus;
+}
+
+export interface GhlData {
+  leads: Lead[];
+  opportunities: Opportunity[];
+  appointments: Appointment[];
+  status: SourceStatus;
+}
+
+export interface Snapshot {
+  meta: AdSourceData;
+  google: AdSourceData;
+  ghl: GhlData;
+}
+
+export interface ChannelMetrics {
+  channel: Channel;
+  spend: number;
+  impressions: number;
+  clicks: number;
+  platformLeads: number;
+  ghlLeads: number;
+  booked: number;
+  showed: number;
+  won: number;
+  revenue: number;
+  cpl: number | null;
+  costPerBooking: number | null;
+  roas: number | null;
+  /** GHL leads ÷ platform-reported leads. */
+  matchRate: number | null;
+}
+
+export interface CampaignRow extends AdCampaign {
+  ghlLeads: number;
+  /** Cost per lead using GHL leads when campaign attribution is good enough, else platform leads. */
+  cpl: number | null;
+  cplBasis: "ghl" | "platform";
+  ctr: number | null;
+}
+
+export interface Totals {
+  spend: number;
+  platformLeads: number;
+  ghlLeads: number;
+  booked: number;
+  bookingRate: number | null;
+  showRate: number | null;
+  won: number;
+  revenue: number;
+  cpl: number | null;
+  costPerBooking: number | null;
+  roas: number | null;
+}
+
+export interface DailyRow {
+  date: string;
+  metaSpend: number;
+  googleSpend: number;
+  metaLeads: number;
+  googleLeads: number;
+  otherLeads: number;
+}
+
+export interface LeadToAction extends Lead {
+  ageHours: number;
+  stage?: string;
+}
+
+export interface StaleDeal extends Opportunity {
+  daysInStage: number;
+}
+
+export type Severity = "critical" | "warning" | "opportunity" | "info";
+export type Area = "Ads" | "Sales" | "Tracking" | "Ops";
+
+export interface Direction {
+  id: string;
+  severity: Severity;
+  area: Area;
+  title: string;
+  why: string;
+  action: string;
+  /** Rough monthly £ impact, used for sorting when present. */
+  impact?: number;
+  clientSlug: string;
+  clientName: string;
+}
+
+export interface ClientReport {
+  client: ClientConfig;
+  range: DateRange;
+  prevRange: DateRange;
+  sources: { meta: SourceStatus; google: SourceStatus; ghl: SourceStatus };
+  totals: Totals;
+  prevTotals: Totals;
+  channels: ChannelMetrics[];
+  campaigns: CampaignRow[];
+  daily: DailyRow[];
+  leadsToAction: LeadToAction[];
+  staleDeals: StaleDeal[];
+  pastAppointments: { showed: number; noshow: number; unmarked: number };
+  attributionCoverage: { meta: number | null; google: number | null };
+  unattributedLeads: number;
+  pacing: { avgDailySpend: number; projectedMonth: number; monthlyBudget?: number } | null;
+  directions: Direction[];
+  health: "on_track" | "attention" | "at_risk";
+}

@@ -1,0 +1,289 @@
+import { ago, money, num, pct } from "@/lib/format";
+import type { ClientReport, LeadToAction, StaleDeal } from "@/lib/types";
+import { CHANNEL_LABEL, ChannelDot, SeverityIcon } from "./ui";
+
+// ---------- funnel: what the paid channels actually produced ----------
+
+export function Funnel({ r }: { r: ClientReport }) {
+  const paid = r.channels.filter((c) => c.channel !== "other");
+  const sum = (k: "platformLeads" | "ghlLeads" | "booked" | "showed" | "won") => paid.reduce((s, c) => s + c[k], 0);
+  const steps = [
+    { label: "Ads report", value: sum("platformLeads"), note: "Meta + Google leads/conversions" },
+    { label: "Leads in GHL", value: sum("ghlLeads"), note: "contacts from Meta + Google" },
+    { label: "Booked", value: sum("booked"), note: "have an appointment" },
+    { label: "Showed", value: sum("showed"), note: "marked showed" },
+    { label: "Won", value: sum("won"), note: money(paid.reduce((s, c) => s + c.revenue, 0), r.client.currency) },
+  ];
+  const max = Math.max(1, ...steps.map((s) => s.value));
+  const other = r.channels.find((c) => c.channel === "other");
+  return (
+    <div className="px-4 py-3">
+      <ol className="space-y-2.5">
+        {steps.map((s, i) => {
+          const prev = i > 0 ? steps[i - 1].value : null;
+          const conv = prev ? s.value / prev : null;
+          const w = (s.value / max) * 100;
+          return (
+            <li key={s.label} className="grid grid-cols-[96px_1fr] items-center gap-3 text-xs">
+              <div>
+                <div className="font-medium text-ink">{s.label}</div>
+                <div className="text-ink-2">{conv != null ? `${pct(conv)} of previous` : " "}</div>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="h-5 rounded-r" style={{ width: `max(${w}%, 2px)`, background: "var(--total)" }} title={s.note} />
+                <span className="tabular whitespace-nowrap text-sm font-semibold">{num(s.value)}</span>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+      {other && other.ghlLeads > 0 && (
+        <p className="mt-3 text-xs text-ink-2">
+          Plus {other.ghlLeads} organic / unattributed leads ({other.booked} booked, {money(other.revenue, r.client.currency)} won), not counted above.
+        </p>
+      )}
+    </div>
+  );
+}
+
+// ---------- budget pacing meter ----------
+
+export function Pacing({ r }: { r: ClientReport }) {
+  const p = r.pacing;
+  const c = r.client.currency;
+  if (!p) return <p className="px-4 py-3 text-xs text-ink-2">Not enough complete days yet.</p>;
+  if (!p.monthlyBudget) {
+    return (
+      <p className="px-4 py-3 text-sm">
+        On track for <strong>{money(p.projectedMonth, c)}</strong> this month ({money(p.avgDailySpend, c)}/day). Add{" "}
+        <code className="text-xs">targets.monthlyBudget</code> to compare with a budget.
+      </p>
+    );
+  }
+  const share = p.projectedMonth / p.monthlyBudget;
+  const state = share > 1.1 ? "critical" : share > 1 || share < 0.85 ? "warning" : "good";
+  const fill = state === "critical" ? "var(--critical)" : state === "warning" ? "var(--warning)" : "var(--total)";
+  const label = share > 1.1 ? "Overspending" : share > 1 ? "Slightly over" : share < 0.85 ? "Underspending" : "On budget";
+  return (
+    <div className="px-4 py-3">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-sm">
+          On track for <strong>{money(p.projectedMonth, c)}</strong> of {money(p.monthlyBudget, c)}
+        </span>
+        <span className="inline-flex items-center gap-1 text-xs font-medium">
+          <SeverityIcon severity={state === "good" ? "good" : state === "critical" ? "critical" : "warning"} size={13} />
+          {label}
+        </span>
+      </div>
+      <div className="relative mt-2 h-2 rounded-full" style={{ background: "var(--total-track)" }} role="meter" aria-valuenow={Math.round(share * 100)} aria-valuemin={0} aria-valuemax={150} aria-label="Projected spend vs monthly budget">
+        <div className="h-2 rounded-full" style={{ width: `${Math.min(100, (share / 1.5) * 100)}%`, background: fill }} />
+        <div className="absolute -top-1 h-4 w-px" style={{ left: `${(1 / 1.5) * 100}%`, background: "var(--ink-2)" }} title="Budget" />
+      </div>
+      <div className="mt-1.5 flex justify-between text-xs text-ink-2">
+        <span>{money(p.avgDailySpend, c)}/day now</span>
+        <span>Budget line = {pct(1)}</span>
+      </div>
+    </div>
+  );
+}
+
+// ---------- tables ----------
+
+export function ChannelTable({ r }: { r: ClientReport }) {
+  const c = r.client.currency;
+  return (
+    <div className="overflow-x-auto">
+      <table className="data">
+        <thead>
+          <tr>
+            <th>Channel</th>
+            <th className="num">Spend</th>
+            <th className="num">Ads report</th>
+            <th className="num">Leads in GHL</th>
+            <th className="num">Match</th>
+            <th className="num">True CPL</th>
+            <th className="num">Booked</th>
+            <th className="num">Cost / booking</th>
+            <th className="num">Won</th>
+            <th className="num">Revenue</th>
+            <th className="num">ROAS</th>
+          </tr>
+        </thead>
+        <tbody>
+          {r.channels.map((ch) => {
+            const paid = ch.channel !== "other";
+            return (
+              <tr key={ch.channel}>
+                <td>
+                  <span className="inline-flex items-center gap-2 font-medium">
+                    <ChannelDot channel={ch.channel} />
+                    {CHANNEL_LABEL[ch.channel]}
+                  </span>
+                </td>
+                <td className="num">{paid ? money(ch.spend, c) : "–"}</td>
+                <td className="num">{paid ? num(ch.platformLeads) : "–"}</td>
+                <td className="num font-medium">{num(ch.ghlLeads)}</td>
+                <td className="num">{pct(ch.matchRate)}</td>
+                <td className="num font-medium">{money(ch.cpl, c)}</td>
+                <td className="num">{num(ch.booked)}</td>
+                <td className="num">{money(ch.costPerBooking, c)}</td>
+                <td className="num">{num(ch.won)}</td>
+                <td className="num">{money(ch.revenue, c)}</td>
+                <td className="num">{ch.roas != null ? `${num(ch.roas, 1)}×` : "–"}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function CplCell({ cpl, target, currency, basis }: { cpl: number | null; target: number; currency?: string; basis: "ghl" | "platform" }) {
+  if (cpl == null) return <span className="text-ink-2">No leads</span>;
+  const s = cpl <= target ? "good" : cpl > 1.5 * target ? "critical" : "warning";
+  const label = s === "good" ? "on target" : `${pct(cpl / target - 1)} over target`;
+  return (
+    <span className="inline-flex items-center justify-end gap-1.5" title={label}>
+      <SeverityIcon severity={s} size={12} />
+      <span className="font-medium">{money(cpl, currency)}</span>
+      {basis === "platform" && <span className="text-ink-2">*</span>}
+      <span className="sr-only">{label}</span>
+    </span>
+  );
+}
+
+export function CampaignTable({ r }: { r: ClientReport }) {
+  const c = r.client.currency;
+  const anyPlatformBasis = r.campaigns.some((x) => x.cplBasis === "platform");
+  if (!r.campaigns.length) return <p className="px-4 py-6 text-sm text-ink-2">No campaign spend in this period.</p>;
+  return (
+    <>
+      <div className="overflow-x-auto">
+        <table className="data">
+          <thead>
+            <tr>
+              <th>Campaign</th>
+              <th className="num">Spend</th>
+              <th className="num">Budget</th>
+              <th className="num">Ads report</th>
+              <th className="num">GHL leads</th>
+              <th className="num">CPL vs {money(r.client.targets.cpl, c)}</th>
+              <th className="num">CTR</th>
+              <th>Signals</th>
+            </tr>
+          </thead>
+          <tbody>
+            {r.campaigns.map((x) => (
+              <tr key={`${x.platform}-${x.id}`}>
+                <td className="max-w-[320px]">
+                  <div className="flex items-center gap-2">
+                    <ChannelDot channel={x.platform} />
+                    <span className="truncate font-medium" title={x.name}>{x.name}</span>
+                  </div>
+                  <div className="ml-[18px] text-xs text-ink-2">
+                    {x.platform === "meta" ? "Meta" : "Google"} · {x.status.toLowerCase().replace(/_/g, " ")}
+                  </div>
+                </td>
+                <td className="num">{money(x.spend, c)}</td>
+                <td className="num text-ink-2">{x.dailyBudget ? `${money(x.dailyBudget, c)}/d` : "–"}</td>
+                <td className="num">{num(x.platformLeads, x.platformLeads % 1 ? 1 : 0)}</td>
+                <td className="num font-medium">{num(x.ghlLeads)}</td>
+                <td className="num">
+                  <CplCell cpl={x.cpl} target={r.client.targets.cpl} currency={c} basis={x.cplBasis} />
+                </td>
+                <td className="num">{pct(x.ctr, 2)}</td>
+                <td className="whitespace-nowrap text-xs text-ink-2">
+                  {x.platform === "meta"
+                    ? x.frequency != null && `Frequency ${num(x.frequency, 1)}`
+                    : [
+                        x.budgetLostIS != null && `Lost to budget ${pct(x.budgetLostIS)}`,
+                        x.rankLostIS != null && `Lost to rank ${pct(x.rankLostIS)}`,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ") || "–"}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {anyPlatformBasis && (
+        <p className="border-t border-line px-4 py-2 text-xs text-ink-2">
+          * Uses the platform&apos;s own lead count: too few GHL leads carry a campaign ID to match them. Add utm_campaign to the ads to fix it.
+        </p>
+      )}
+    </>
+  );
+}
+
+export function LeadsTable({ leads }: { leads: LeadToAction[] }) {
+  if (!leads.length) return <p className="px-4 py-6 text-sm text-ink-2">Every recent lead has a booking or has moved on. 👏</p>;
+  return (
+    <div className="max-h-[420px] overflow-auto">
+      <table className="data">
+        <thead className="sticky top-0 bg-surface">
+          <tr>
+            <th>Lead</th>
+            <th>Phone</th>
+            <th>Source</th>
+            <th>Came in</th>
+            <th>Stage</th>
+          </tr>
+        </thead>
+        <tbody>
+          {leads.map((l) => (
+            <tr key={l.id}>
+              <td className="font-medium">{l.name}</td>
+              <td className="tabular whitespace-nowrap">
+                {l.phone ? (
+                  <a href={`tel:${l.phone.replace(/\s/g, "")}`} className="underline-offset-2 hover:underline">
+                    {l.phone}
+                  </a>
+                ) : (
+                  <span className="text-ink-2">–</span>
+                )}
+              </td>
+              <td>
+                <span className="inline-flex items-center gap-2">
+                  <ChannelDot channel={l.channel} />
+                  <span className="text-ink-2">{l.sourceLabel}</span>
+                </span>
+              </td>
+              <td className={`whitespace-nowrap ${l.ageHours > 48 ? "text-bad-text" : ""}`}>{ago(l.ageHours)}</td>
+              <td className="text-ink-2">{l.stage ?? "No opportunity"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function StaleTable({ deals, currency }: { deals: StaleDeal[]; currency?: string }) {
+  if (!deals.length) return <p className="px-4 py-6 text-sm text-ink-2">No deals stuck for 14+ days.</p>;
+  return (
+    <div className="max-h-[420px] overflow-auto">
+      <table className="data">
+        <thead className="sticky top-0 bg-surface">
+          <tr>
+            <th>Deal</th>
+            <th>Stage</th>
+            <th className="num">Value</th>
+            <th className="num">Stuck for</th>
+          </tr>
+        </thead>
+        <tbody>
+          {deals.slice(0, 50).map((d) => (
+            <tr key={d.id}>
+              <td className="font-medium">{d.name}</td>
+              <td className="text-ink-2">{d.stage}</td>
+              <td className="num">{d.value ? money(d.value, currency) : "–"}</td>
+              <td className="num">{Math.floor(d.daysInStage)} days</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
