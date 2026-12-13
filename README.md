@@ -24,30 +24,28 @@ Open http://localhost:3000. Pages: `/` (all clients) and `/clients/<slug>`.
 
 ## Connect real clients
 
-### 1. Add the client
+Everything is done from **Settings** (top right):
 
-Edit `src/config/clients.ts` (or set `CLIENTS_JSON`, no code change needed):
+1. **Meta Ads**: paste one system user token. Click *Test connection*.
+2. **Google Ads**: paste the developer token, OAuth client ID and secret, refresh token and your MCC ID. Test.
+3. **Add client**: name, Meta ad account ID, Google Ads customer ID, GHL location ID, the sub-account's GHL
+   token and a target cost per lead. *Test connections* checks all three for that client before you save.
 
-```ts
-{
-  slug: "acme-electrical",
-  name: "Acme Electrical",
-  metaAdAccountId: "act_1234567890",
-  googleAdsCustomerId: "123-456-7890",
-  ghlLocationId: "AbCdEfGhIjKlMnOp",
-  targets: { cpl: 40, monthlyBudget: 3000, bookingRate: 0.4, showRate: 0.7, minRoas: 4 },
-}
-```
+Delete the demo clients when you're done. Tokens are encrypted before they're stored and are never sent back
+to the browser (only their last 4 characters are shown). Where to get each token:
 
-Remove `demo: true` from any client you connect. A client can have any mix of the three sources;
-missing ones show as "Not connected".
+### 1. Client IDs
+
+- **Meta ad account ID**: Ads Manager › account dropdown (`act_…`).
+- **Google Ads customer ID**: top right in Google Ads (`123-456-7890`).
+- **GHL location ID**: sub-account › Settings › Business Profile.
 
 ### 2. Meta token (once, covers every client)
 
 1. Business Settings › Users › **System users** › add an admin system user.
 2. **Assign assets** › every client ad account (view performance is enough).
 3. **Generate token** for your Meta app with the `ads_read` permission and no expiry.
-4. Put it in `META_ACCESS_TOKEN`.
+4. Paste it into Settings › Meta Ads.
 
 ### 3. Google Ads (once, covers every client under your MCC)
 
@@ -57,8 +55,7 @@ missing ones show as "Not connected".
 3. **Refresh token**: OAuth Playground › settings cog › "Use your own OAuth credentials" ›
    scope `https://www.googleapis.com/auth/adwords` › authorise with a login that can see the MCC ›
    exchange code › copy the refresh token.
-4. Fill `GOOGLE_ADS_DEVELOPER_TOKEN`, `GOOGLE_ADS_CLIENT_ID`, `GOOGLE_ADS_CLIENT_SECRET`,
-   `GOOGLE_ADS_REFRESH_TOKEN` and `GOOGLE_ADS_LOGIN_CUSTOMER_ID` (the MCC id).
+4. Paste them into Settings › Google Ads, with your MCC ID as the manager ID.
 
 ### 4. GoHighLevel (per sub-account)
 
@@ -69,8 +66,7 @@ In each sub-account: **Settings › Private Integrations › Create**, with thes
 - `calendars.readonly`
 - `calendars/events.readonly`
 
-Save the token as `GHL_TOKEN_<SLUG>`, for example `GHL_TOKEN_ACME_ELECTRICAL`.
-The location ID is under Settings › Business Profile.
+Paste it into the client's GHL token field in Settings.
 
 ### 5. Make attribution work
 
@@ -119,20 +115,38 @@ Severity sets the order: **Fix now** › **This week** › **Opportunity** › *
 - **Won revenue**: value of won opportunities belonging to leads created in the period. It keeps
   growing as those leads close, so it isn't compared with the previous period.
 
+## Where settings are kept
+
+- Saved from the dashboard, encrypted with AES-256-GCM using `APP_SECRET`.
+- **Local / any server with a disk**: `data/settings.json` (git-ignored). In local dev a random key is
+  created in `data/` if `APP_SECRET` isn't set.
+- **Vercel**: its disk doesn't persist, so add **Upstash Redis** from the Vercel Marketplace. It sets
+  `KV_REST_API_URL` and `KV_REST_API_TOKEN`, and Pulse uses it automatically.
+- Environment variables (see `.env.example`) still work and are used for anything not saved in Settings.
+- In production, saving is switched off until `DASHBOARD_PASSWORD` is set, so nobody can paste tokens
+  into an open page.
+
 ## Deploy
 
-Push to GitHub, import the repo in Vercel, add the variables from `.env.example` and set
-`DASHBOARD_PASSWORD` so the team logs in. Data is cached for `CACHE_MINUTES` (default 10);
-"Refresh data" on any page skips the cache.
+1. Push to GitHub and import the repo in Vercel.
+2. Add Upstash Redis from the Vercel Marketplace (Storage tab).
+3. Set `DASHBOARD_PASSWORD` (team login) and `APP_SECRET` (any long random string, keep it safe:
+   changing it makes saved tokens unreadable).
+4. Deploy, open **Settings** and connect everything there.
+
+Data is cached for `CACHE_MINUTES` (default 10); saving settings or "Refresh data" skips the cache.
 
 ## Code map
 
 ```
-src/config/clients.ts     clients, IDs and targets
+src/config/clients.ts     starting client list (demo clients) before anything is saved
+src/lib/settings.ts       tokens + clients saved from the Settings page
+src/lib/store.ts          encrypted storage: data/settings.json or Upstash Redis
+src/lib/testers.ts        "Test connection" checks
 src/lib/sources/          meta.ts, google.ts, ghl.ts: API calls, normalised
 src/lib/demo.ts           sample data for the demo clients
 src/lib/metrics.ts        joins ads ↔ GHL, builds every number on the page
 src/lib/directions.ts     the rules that write the directions
-src/app/                  pages (overview + client)
+src/app/                  pages (overview, client, settings)
 src/components/           tiles, tables, funnel, chart
 ```

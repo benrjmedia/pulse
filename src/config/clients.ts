@@ -8,8 +8,9 @@ import type { ClientConfig } from "@/lib/types";
  *  ghlLocationId        GHL sub-account › Settings › Business Profile › Location ID
  *  GHL token            env var GHL_TOKEN_<SLUG>, e.g. GHL_TOKEN_NORTHSIDE_PLUMBING
  *
- * The three demo clients below show sample data. Replace them with real clients,
- * or set CLIENTS_JSON in the environment to override this list without a code change.
+ * Easiest: add and edit clients in the dashboard under Settings. Once anything is saved
+ * there, that list is used instead of this one. This file (or CLIENTS_JSON) is only the
+ * starting list, with three demo clients on sample data.
  */
 const defaults: ClientConfig[] = [
   {
@@ -51,8 +52,4 @@ function load(): ClientConfig[] {
   }
 }
 
-export const clients = load();
-
-export function getClient(slug: string): ClientConfig | undefined {
-  return clients.find((c) => c.slug === slug);
-}
+export const defaultClients = load();

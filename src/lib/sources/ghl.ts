@@ -9,7 +9,7 @@ export function ghlTokenEnvName(slug: string): string {
   return `GHL_TOKEN_${slug.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
 }
 
-async function ghl(
+export async function ghl(
   token: string,
   path: string,
   opts: { method?: string; query?: Record<string, string | number | undefined>; body?: unknown; version?: string } = {},
@@ -186,14 +186,13 @@ async function fetchAppointments(token: string, locationId: string, range: DateR
   }));
 }
 
-export async function fetchGhl(client: ClientConfig, range: DateRange): Promise<GhlData> {
-  const token = process.env[ghlTokenEnvName(client.slug)];
+export async function fetchGhl(client: ClientConfig, range: DateRange, token: string | undefined): Promise<GhlData> {
   if (!client.ghlLocationId || !token) {
     return {
       leads: [],
       opportunities: [],
       appointments: [],
-      status: { state: "off", message: `Set ghlLocationId and ${ghlTokenEnvName(client.slug)}` },
+      status: { state: "off", message: "Add the GHL location ID and token in Settings" },
     };
   }
   try {

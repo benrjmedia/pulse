@@ -25,7 +25,7 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/">["search
   const key = parseRangeKey(sp.range);
   const reports = await getAllReports(key, sp.fresh === "1");
   if (!reports.length) {
-    return <p className="text-sm text-ink-2">No clients configured yet. Add one in src/config/clients.ts.</p>;
+    return <p className="text-sm text-ink-2">No clients yet. <Link href="/settings/clients/new" className="underline">Add one in Settings</Link>.</p>;
   }
   const range = reports[0].range;
 
@@ -68,8 +68,9 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/">["search
 
       {demo && (
         <p className="rounded-lg border border-line bg-surface px-4 py-2.5 text-xs text-ink-2">
-          Showing <strong className="text-ink">sample data</strong> for demo clients. Add real clients in{" "}
-          <code>src/config/clients.ts</code> and API tokens in <code>.env.local</code>, as the README explains.
+          Showing <strong className="text-ink">sample data</strong> for demo clients. Connect Meta, Google Ads and GHL and add
+          real clients in{" "}
+          <Link href="/settings" className="font-medium text-ink underline underline-offset-2">Settings</Link>.
         </p>
       )}
 

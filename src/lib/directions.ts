@@ -30,7 +30,7 @@ export function buildDirections(r: ReportBase): Direction[] {
         area: "Ops",
         title: `${NAMES[key]} connection is failing`,
         why: s.message ?? "Unknown error",
-        action: `Check the ${NAMES[key]} token and account access in the environment settings. Until it's fixed, ${NAMES[key]} data is missing from everything on this page.`,
+        action: `Open Settings and use Test connection to see what's wrong with the ${NAMES[key]} token or account access. Until it's fixed, ${NAMES[key]} data is missing from everything on this page.`,
       });
     }
   }
@@ -43,7 +43,7 @@ export function buildDirections(r: ReportBase): Direction[] {
       area: "Ops",
       title: "No data sources connected yet",
       why: "This client has no working Meta, Google or GHL connection, so every number here is empty.",
-      action: "Add the client's ad account IDs and GHL location ID in the client config, and the API tokens in the environment. The README has the steps.",
+      action: "Open Settings, add the Meta and Google Ads tokens, then edit this client to add its ad account IDs, GHL location ID and GHL token. Use Test connections to check each one.",
     });
   }
 
@@ -320,7 +320,7 @@ export function buildDirections(r: ReportBase): Direction[] {
       area: "Tracking",
       title: `${m(T.spend)} spent and zero leads in GHL`,
       why: "Either the ads aren't producing leads, or leads aren't being created in this GHL sub-account.",
-      action: "Submit a test lead from each ad and form right now and check it appears in GHL Contacts. Check the location ID in the client config.",
+      action: "Submit a test lead from each ad and form right now and check it appears in GHL Contacts. Check the client's GHL location ID in Settings.",
     });
   }
 

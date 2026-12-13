@@ -1,0 +1,282 @@
+"use client";
+
+import { startTransition, useActionState, useEffect, useRef } from "react";
+import type { FieldStatus } from "@/lib/settings";
+import type { TestResult } from "@/lib/testers";
+import { clientAction, connectionAction, type FormState } from "./actions";
+
+/**
+ * Submit without React's automatic form reset, so values typed before "Test" or a
+ * validation error stay in the fields.
+ */
+function submitWith(action: (fd: FormData) => void) {
+  return (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const submitter = (e.nativeEvent as SubmitEvent).submitter as HTMLElement | null;
+    const fd = new FormData(e.currentTarget, submitter);
+    startTransition(() => action(fd));
+  };
+}
+
+function Status({ f }: { f: Pick<FieldStatus, "source" | "hint"> }) {
+  const text = f.source === "saved" ? `Saved · ${f.hint}` : f.source === "env" ? `From environment · ${f.hint}` : "Not set";
+  return (
+    <span className="inline-flex items-center gap-1.5 text-xs text-ink-2">
+      <span
+        aria-hidden="true"
+        className="inline-block h-2 w-2 rounded-full"
+        style={f.source === "none" ? { border: "1.5px solid var(--ink-2)" } : { background: "var(--good)" }}
+      />
+      {text}
+    </span>
+  );
+}
+
+function Result({ ok, message }: { ok?: boolean; message: string }) {
+  return (
+    <p className="flex items-start gap-2 text-[13px]" role="status">
+      <span aria-hidden="true" className="mt-1.5 inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: ok ? "var(--good)" : "var(--critical)" }} />
+      <span>
+        <span className="font-medium">{ok ? "OK: " : "Problem: "}</span>
+        {message}
+      </span>
+    </p>
+  );
+}
+
+function Results({ results }: { results: TestResult[] }) {
+  return (
+    <ul className="space-y-1.5">
+      {results.map((r) => (
+        <li key={r.label}>
+          <Result ok={r.ok} message={`${r.label}: ${r.message}`} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function CredField({ f }: { f: FieldStatus }) {
+  return (
+    <div className="space-y-1">
+      <div className="flex items-baseline justify-between gap-2">
+        <label htmlFor={`f-${f.key}`} className="text-xs font-medium">
+          {f.label}
+          {f.optional && <span className="font-normal text-ink-2"> (optional)</span>}
+        </label>
+        <Status f={f} />
+      </div>
+      <input
+        id={`f-${f.key}`}
+        name={f.key}
+        type={f.secret ? "password" : "text"}
+        defaultValue={!f.secret && f.source === "saved" ? f.hint : undefined}
+        placeholder={
+          f.secret ? (f.source === "none" ? "Paste here" : "Leave blank to keep the current value") : f.source === "env" ? f.hint : f.help
+        }
+        autoComplete="off"
+        spellCheck={false}
+        className="input"
+      />
+      <div className="flex items-start justify-between gap-3">
+        {f.help && f.secret ? <span className="text-xs text-ink-2">{f.help}</span> : <span />}
+        {f.source === "saved" && (
+          <label className="inline-flex shrink-0 items-center gap-1.5 text-xs text-ink-2">
+            <input type="checkbox" name={`clear_${f.key}`} /> Remove
+          </label>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function CredentialsForm({ section, fields }: { section: "meta" | "google"; fields: FieldStatus[] }) {
+  const [state, action, pending] = useActionState<FormState, FormData>(connectionAction, {});
+  const form = useRef<HTMLFormElement>(null);
+  // Clear pasted secrets once they're safely saved.
+  useEffect(() => {
+    if (state.saved) form.current?.reset();
+  }, [state.at, state.saved]);
+  return (
+    <form ref={form} onSubmit={submitWith(action)} className="space-y-3 p-4">
+      <input type="hidden" name="section" value={section} />
+      {fields.map((f) => (
+        <CredField key={f.key} f={f} />
+      ))}
+      <div className="flex flex-wrap items-center gap-2 pt-1">
+        <button name="intent" value="save" className="btn btn-primary" disabled={pending}>
+          Save
+        </button>
+        <button name="intent" value="test" className="btn" disabled={pending}>
+          Test connection
+        </button>
+        {pending && <span className="text-xs text-ink-2">Working…</span>}
+      </div>
+      {state.message && !pending && <Result ok={state.ok} message={state.message} />}
+    </form>
+  );
+}
+
+export interface ClientValues {
+  name: string;
+  slug: string;
+  demo: boolean;
+  currency: string;
+  metaAdAccountId: string;
+  googleAdsCustomerId: string;
+  ghlLocationId: string;
+  cpl: string;
+  monthlyBudget: string;
+  bookingRate: string;
+  showRate: string;
+  minRoas: string;
+}
+
+function Input({
+  name,
+  label,
+  value,
+  placeholder,
+  help,
+  type = "text",
+  required,
+}: {
+  name: keyof ClientValues | "ghlToken";
+  label: string;
+  value?: string;
+  placeholder?: string;
+  help?: string;
+  type?: string;
+  required?: boolean;
+}) {
+  return (
+    <div className="space-y-1">
+      <label htmlFor={`c-${name}`} className="text-xs font-medium">
+        {label}
+        {required && <span className="text-ink-2"> *</span>}
+      </label>
+      <input
+        id={`c-${name}`}
+        name={name}
+        type={type}
+        defaultValue={value}
+        placeholder={placeholder}
+        autoComplete="off"
+        spellCheck={false}
+        required={required}
+        className="input"
+      />
+      {help && <p className="text-xs text-ink-2">{help}</p>}
+    </div>
+  );
+}
+
+export function ClientForm({ initial, isNew, ghl }: { initial: ClientValues; isNew: boolean; ghl: Pick<FieldStatus, "source" | "hint"> }) {
+  const [state, action, pending] = useActionState<FormState, FormData>(clientAction, {});
+  const v = (k: keyof ClientValues) => state.values?.[k] ?? String(initial[k] ?? "");
+  const demo = state.values ? state.values.demo === "on" : initial.demo;
+
+  return (
+    <form onSubmit={submitWith(action)} className="space-y-5">
+      {!isNew && <input type="hidden" name="originalSlug" value={initial.slug} />}
+
+      <fieldset className="card space-y-3 p-4">
+        <legend className="sr-only">Client</legend>
+        <h2 className="text-sm font-semibold">Client</h2>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Input name="name" label="Name" value={v("name")} required placeholder="Acme Electrical" />
+          {isNew ? (
+            <Input name="slug" label="Slug" value={v("slug")} placeholder="Made from the name" help="Used in the page address." />
+          ) : (
+            <div className="space-y-1">
+              <span className="text-xs font-medium">Slug</span>
+              <p className="py-1.5 text-sm text-ink-2">/clients/{initial.slug}</p>
+            </div>
+          )}
+          <Input name="currency" label="Currency" value={v("currency") || "GBP"} placeholder="GBP" />
+          <label className="flex items-center gap-2 self-end pb-2 text-sm">
+            <input type="checkbox" name="demo" defaultChecked={demo} />
+            Show sample data instead of live data
+          </label>
+        </div>
+      </fieldset>
+
+      <fieldset className="card space-y-3 p-4">
+        <legend className="sr-only">Accounts</legend>
+        <h2 className="text-sm font-semibold">Accounts</h2>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Input name="metaAdAccountId" label="Meta ad account ID" value={v("metaAdAccountId")} placeholder="act_1234567890" help="Ads Manager › account dropdown." />
+          <Input name="googleAdsCustomerId" label="Google Ads customer ID" value={v("googleAdsCustomerId")} placeholder="123-456-7890" help="Top right in Google Ads." />
+          <Input name="ghlLocationId" label="GHL location ID" value={v("ghlLocationId")} placeholder="AbCdEfGhIjKl" help="Sub-account › Settings › Business Profile." />
+          <div className="space-y-1">
+            <div className="flex items-baseline justify-between gap-2">
+              <label htmlFor="c-ghlToken" className="text-xs font-medium">GHL Private Integration token</label>
+              <Status f={ghl} />
+            </div>
+            <input
+              id="c-ghlToken"
+              name="ghlToken"
+              type="password"
+              placeholder={ghl.source === "none" ? "pit-…" : "Leave blank to keep the current token"}
+              autoComplete="off"
+              spellCheck={false}
+              className="input"
+            />
+            <div className="flex items-start justify-between gap-3">
+              <p className="text-xs text-ink-2">Settings › Private Integrations. Read-only scopes for contacts, opportunities, calendars and calendar events.</p>
+              {ghl.source === "saved" && (
+                <label className="inline-flex shrink-0 items-center gap-1.5 text-xs text-ink-2">
+                  <input type="checkbox" name="clearGhlToken" /> Remove
+                </label>
+              )}
+            </div>
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset className="card space-y-3 p-4">
+        <legend className="sr-only">Targets</legend>
+        <h2 className="text-sm font-semibold">Targets</h2>
+        <p className="-mt-2 text-xs text-ink-2">The directions compare against these.</p>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Input name="cpl" label="Target cost per lead" value={v("cpl")} required placeholder="40" />
+          <Input name="monthlyBudget" label="Monthly ad budget" value={v("monthlyBudget")} placeholder="3000" />
+          <Input name="minRoas" label="Minimum ROAS (×)" value={v("minRoas")} placeholder="4" />
+          <Input name="bookingRate" label="Target booking rate %" value={v("bookingRate")} placeholder="40" />
+          <Input name="showRate" label="Target show rate %" value={v("showRate")} placeholder="70" />
+        </div>
+      </fieldset>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <button name="intent" value="save" className="btn btn-primary" disabled={pending}>
+          {isNew ? "Add client" : "Save changes"}
+        </button>
+        <button name="intent" value="test" className="btn" disabled={pending}>
+          Test connections
+        </button>
+        {!isNew && (
+          <button
+            name="intent"
+            value="delete"
+            className="btn btn-danger ml-auto"
+            disabled={pending}
+            formNoValidate
+            onClick={(e) => {
+              if (!confirm(`Remove ${initial.name} from Pulse? This doesn't touch their ad accounts or GHL.`)) e.preventDefault();
+            }}
+          >
+            Remove client
+          </button>
+        )}
+        {pending && <span className="text-xs text-ink-2">Working…</span>}
+      </div>
+
+      {!pending && state.results && (
+        <div className="card p-4">
+          <Results results={state.results} />
+        </div>
+      )}
+      {!pending && state.message && <Result ok={state.ok} message={state.message} />}
+    </form>
+  );
+}
