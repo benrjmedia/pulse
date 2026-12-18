@@ -13,6 +13,14 @@ export interface TestResult {
   message: string;
 }
 
+/** Point at the usual cause when Google refuses for lack of API access. */
+function googleHint(message: string): string {
+  if (/permission|access|not approved|denied|developer.token|not enabled|has not been used/i.test(message)) {
+    return `${message} Check the Google Ads API is enabled in the same Google Cloud project as the OAuth client, and that its access request has been approved (Cloud Console › Google Ads API).`;
+  }
+  return message;
+}
+
 export async function testMeta(creds: MetaCreds): Promise<TestResult> {
   if (!creds.accessToken) return { label: "Meta", ok: false, message: "No access token yet." };
   try {
@@ -26,7 +34,7 @@ export async function testMeta(creds: MetaCreds): Promise<TestResult> {
 
 export async function testGoogle(creds: GoogleCreds): Promise<TestResult> {
   if (!googleReady(creds)) {
-    return { label: "Google Ads", ok: false, message: "Needs the developer token, OAuth client ID and secret, and refresh token." };
+    return { label: "Google Ads", ok: false, message: "Needs the OAuth client ID, client secret and refresh token." };
   }
   try {
     const res = await fetch(`https://googleads.googleapis.com/${GOOGLE_ADS_VERSION}/customers:listAccessibleCustomers`, {
@@ -38,7 +46,7 @@ export async function testGoogle(creds: GoogleCreds): Promise<TestResult> {
     const n = json?.resourceNames?.length ?? 0;
     return { label: "Google Ads", ok: true, message: `Connected. This login can open ${n} account${n === 1 ? "" : "s"} directly.` };
   } catch (e) {
-    return { label: "Google Ads", ok: false, message: errorText(e) };
+    return { label: "Google Ads", ok: false, message: googleHint(errorText(e)) };
   }
 }
 
@@ -73,7 +81,7 @@ export async function testClient(
           const [row] = await gaql(client.googleAdsCustomerId!, "SELECT customer.descriptive_name, customer.currency_code FROM customer LIMIT 1", google);
           return { label: "Google Ads", ok: true, message: `${row?.customer?.descriptiveName ?? "Account found"} (${row?.customer?.currencyCode ?? "?"}).` };
         } catch (e) {
-          return { label: "Google Ads", ok: false, message: errorText(e) };
+          return { label: "Google Ads", ok: false, message: googleHint(errorText(e)) };
         }
       })(),
     );

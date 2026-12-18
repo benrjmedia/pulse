@@ -35,12 +35,14 @@ export const META_FIELDS: FieldDef[] = [
   { key: "appSecret", label: "App secret", secret: true, env: "META_APP_SECRET", optional: true, help: "Only if your Meta app has \"Require app secret\" switched on." },
 ];
 
+// Google Ads API access is now granted to the Google Cloud project behind the OAuth
+// client (Cloud Console › Google Ads API), so the developer token is optional.
 export const GOOGLE_FIELDS: FieldDef[] = [
-  { key: "developerToken", label: "Developer token", secret: true, env: "GOOGLE_ADS_DEVELOPER_TOKEN", help: "MCC › Tools › API Center." },
-  { key: "clientId", label: "OAuth client ID", secret: false, env: "GOOGLE_ADS_CLIENT_ID" },
+  { key: "clientId", label: "OAuth client ID", secret: false, env: "GOOGLE_ADS_CLIENT_ID", help: "Google Cloud › APIs & Services › Credentials" },
   { key: "clientSecret", label: "OAuth client secret", secret: true, env: "GOOGLE_ADS_CLIENT_SECRET" },
   { key: "refreshToken", label: "Refresh token", secret: true, env: "GOOGLE_ADS_REFRESH_TOKEN", help: "From OAuth Playground with the adwords scope." },
   { key: "loginCustomerId", label: "Manager (MCC) ID", secret: false, env: "GOOGLE_ADS_LOGIN_CUSTOMER_ID", help: "123-456-7890" },
+  { key: "developerToken", label: "Developer token", secret: true, env: "GOOGLE_ADS_DEVELOPER_TOKEN", optional: true, help: "Only for older setups that already have one. New access is granted to your Google Cloud project, so leave this blank." },
 ];
 
 type Section = "meta" | "google";

@@ -27,7 +27,7 @@ Open http://localhost:3000. Pages: `/` (all clients) and `/clients/<slug>`.
 Everything is done from **Settings** (top right):
 
 1. **Meta Ads**: paste one system user token. Click *Test connection*.
-2. **Google Ads**: paste the developer token, OAuth client ID and secret, refresh token and your MCC ID. Test.
+2. **Google Ads**: paste the OAuth client ID and secret, refresh token and your MCC ID. Test.
 3. **Add client**: name, Meta ad account ID, Google Ads customer ID, GHL location ID, the sub-account's GHL
    token and a target cost per lead. *Test connections* checks all three for that client before you save.
 
@@ -49,13 +49,21 @@ to the browser (only their last 4 characters are shown). Where to get each token
 
 ### 3. Google Ads (once, covers every client under your MCC)
 
-1. **Developer token**: MCC › Tools › API Center (basic access is fine).
-2. **OAuth client**: Google Cloud console › APIs & Services › enable *Google Ads API* ›
-   Credentials › OAuth client ID (Web app, redirect `https://developers.google.com/oauthplayground`).
+Google Ads API access is now granted to a **Google Cloud project**, not through a developer token
+from the API Center (which only issues tokens for other APIs now). So:
+
+1. **Cloud project**: Google Cloud console › create a project › APIs & Services › enable
+   *Google Ads API*, then request the access level you need on its page (Explorer is enough to start).
+2. **OAuth client** in that same project: Credentials › OAuth client ID (Web app, redirect
+   `https://developers.google.com/oauthplayground`). Use an *Internal* consent screen on Google
+   Workspace, otherwise *External* set to *In production* (in "Testing" the token dies after 7 days).
 3. **Refresh token**: OAuth Playground › settings cog › "Use your own OAuth credentials" ›
    scope `https://www.googleapis.com/auth/adwords` › authorise with a login that can see the MCC ›
    exchange code › copy the refresh token.
-4. Paste them into Settings › Google Ads, with your MCC ID as the manager ID.
+4. Paste the client ID, client secret, refresh token and your MCC ID into Settings › Google Ads.
+   Leave *Developer token* blank unless you already have an old one.
+
+Until Google approves the project's access request, *Test connection* will report an access error.
 
 ### 4. GoHighLevel (per sub-account)
 

@@ -7,8 +7,12 @@ const VERSION = GOOGLE_ADS_VERSION;
 
 const tokens = new Map<string, { value: string; expires: number }>();
 
+/**
+ * Google Ads API access now belongs to the Cloud project of the OAuth client, so only
+ * the OAuth credentials are required. A legacy developer token is still sent if set.
+ */
 export function googleReady(c: GoogleCreds): boolean {
-  return Boolean(c.developerToken && c.clientId && c.clientSecret && c.refreshToken);
+  return Boolean(c.clientId && c.clientSecret && c.refreshToken);
 }
 
 export async function accessToken(creds: GoogleCreds): Promise<string> {
@@ -35,7 +39,7 @@ export function googleHeaders(creds: GoogleCreds, token: string): Record<string,
   const login = creds.loginCustomerId?.replace(/\D/g, "");
   return {
     Authorization: `Bearer ${token}`,
-    "developer-token": creds.developerToken!,
+    ...(creds.developerToken ? { "developer-token": creds.developerToken } : {}),
     ...(login ? { "login-customer-id": login } : {}),
     "content-type": "application/json",
   };
