@@ -64,7 +64,7 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/">["search
   const demo = reports.some((r) => r.client.demo);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5" data-range={key} data-range-content="">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold tracking-tight">All clients</h1>

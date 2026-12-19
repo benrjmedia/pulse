@@ -6,6 +6,7 @@ export const GOOGLE_ADS_VERSION = process.env.GOOGLE_ADS_API_VERSION || "v26";
 const VERSION = GOOGLE_ADS_VERSION;
 
 const tokens = new Map<string, { value: string; expires: number }>();
+const pendingTokens = new Map<string, Promise<string>>();
 
 /**
  * Google Ads API access now belongs to the Cloud project of the OAuth client, so only
@@ -18,6 +19,17 @@ export function googleReady(c: GoogleCreds): boolean {
 export async function accessToken(creds: GoogleCreds): Promise<string> {
   const hit = tokens.get(creds.refreshToken!);
   if (hit && hit.expires > Date.now() + 60_000) return hit.value;
+  // Many reports start at once: share one token request between them.
+  const key = creds.refreshToken!;
+  let pending = pendingTokens.get(key);
+  if (!pending) {
+    pending = fetchAccessToken(creds).finally(() => pendingTokens.delete(key));
+    pendingTokens.set(key, pending);
+  }
+  return pending;
+}
+
+async function fetchAccessToken(creds: GoogleCreds): Promise<string> {
   const res = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },

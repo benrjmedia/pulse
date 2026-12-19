@@ -1,7 +1,6 @@
 import { DirectionActions, HiddenNote } from "./DirectionActions";
 import { keysOf, knownOwners, todoFor, type Todos } from "@/lib/todo-shared";
 import Link from "next/link";
-import { RANGE_OPTIONS } from "@/lib/dates";
 import { pct } from "@/lib/format";
 import type { Channel, ClientReport, Direction, RangeKey, Severity, SourceStatus } from "@/lib/types";
 
@@ -156,36 +155,9 @@ export function StatTile({
 
 // ---------- range tabs ----------
 
-export function RangeTabs({ current, basePath }: { current: RangeKey; basePath: string }) {
-  return (
-    <div className="flex flex-wrap items-center gap-1 rounded-lg border border-line bg-surface p-1 text-sm">
-      {RANGE_OPTIONS.map((o) => (
-        <Link
-          key={o.key}
-          href={`${basePath}?range=${o.key}`}
-          className={`rounded-md px-2.5 py-1 ${o.key === current ? "bg-ink font-medium text-surface" : "text-ink-2 hover:bg-hover hover:text-ink"}`}
-          aria-current={o.key === current ? "page" : undefined}
-        >
-          {o.label}
-        </Link>
-      ))}
-    </div>
-  );
-}
+export { RangeTabs } from "./RangeTabs";
 
-export function RefreshLink({ basePath, range, fetchedAt }: { basePath: string; range: RangeKey; fetchedAt?: number }) {
-  const mins = fetchedAt ? Math.max(0, Math.round((Date.now() - fetchedAt) / 60_000)) : null;
-  const age =
-    mins == null ? null : mins < 1 ? "Updated just now" : mins < 90 ? `Updated ${mins} min ago` : `Updated ${Math.round(mins / 60)}h ago`;
-  return (
-    <span className="text-xs text-ink-2">
-      {age && <span title="Data is kept for a few minutes so pages load fast">{age} · </span>}
-      <Link href={`${basePath}?range=${range}&fresh=1`} className="underline-offset-2 hover:text-ink hover:underline">
-        Refresh data
-      </Link>
-    </span>
-  );
-}
+export { RefreshLink } from "./RefreshLink";
 
 // ---------- section + directions ----------
 

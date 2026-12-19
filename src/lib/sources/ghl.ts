@@ -113,10 +113,26 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
 const pageNumbers = (total: number, size: number) =>
   Array.from({ length: Math.min(Math.ceil(total / size), MAX_PAGES) - 1 }, (_, k) => k + 2);
 
-async function fetchLeads(token: string, locationId: string, range: DateRange): Promise<Lead[]> {
-  // Pad by a day either side for timezone differences; exact local-date filtering happens in metrics.
-  const gt = addDays(range.since, -1) + "T00:00:00.000Z";
-  const lt = addDays(range.until, 1) + "T23:59:59.999Z";
+/**
+ * What a date range reads from GHL. Leads are padded by a day either side for time zones (exact
+ * local-date filtering happens in metrics); appointments run 45 days past the end, since leads
+ * book ahead. Used for fetching and for cutting a wider fetch down to one range.
+ */
+export function activityBounds(range: DateRange) {
+  return {
+    leadsFrom: addDays(range.since, -1) + "T00:00:00.000Z",
+    leadsTo: addDays(range.until, 1) + "T23:59:59.999Z",
+    apptFrom: Date.parse(addDays(range.since, -1) + "T00:00:00Z"),
+    apptTo: Date.parse(addDays(range.until, 45) + "T23:59:59Z"),
+  };
+}
+
+/**
+ * Leads created in the range, newest first. GHL is read for at most MAX_PAGES pages: past that,
+ * `completeFrom` is the oldest lead read, and only leads after it are complete.
+ */
+async function fetchLeads(token: string, locationId: string, range: DateRange): Promise<{ leads: Lead[]; completeFrom?: string }> {
+  const { leadsFrom: gt, leadsTo: lt } = activityBounds(range);
   const search = (page: number) =>
     ghl(token, "/contacts/search", {
       method: "POST",
@@ -131,19 +147,22 @@ async function fetchLeads(token: string, locationId: string, range: DateRange): 
   const first = await search(1);
   const contacts: any[] = [...(first.contacts ?? [])];
   const total = Number(first.total) || 0;
+  let capped = false;
   if (contacts.length === 100 && total > 100) {
     const rest = await mapLimit(pageNumbers(total, 100), 5, (p) => search(p).then((j) => j.contacts ?? []));
     contacts.push(...rest.flat());
+    capped = total > MAX_PAGES * 100;
   } else if (contacts.length === 100) {
     // No total in the response: page through one at a time.
     for (let page = 2; page <= MAX_PAGES; page++) {
       const batch: any[] = (await search(page)).contacts ?? [];
       contacts.push(...batch);
       if (batch.length < 100) break;
+      if (page === MAX_PAGES) capped = true;
     }
   }
   const seen = new Set<string>();
-  return contacts
+  const leads = contacts
     .filter((c) => c.dateAdded && c.dateAdded >= gt && c.dateAdded <= lt && !seen.has(c.id) && seen.add(c.id))
     .map((c) => ({
       id: c.id,
@@ -153,6 +172,9 @@ async function fetchLeads(token: string, locationId: string, range: DateRange): 
       createdAt: c.dateAdded,
       ...classifyContact(c),
     }));
+  if (!capped || !leads.length) return { leads };
+  const oldest = leads.reduce((m, l) => (l.createdAt < m ? l.createdAt : m), leads[0].createdAt);
+  return { leads, completeFrom: oldest };
 }
 
 async function fetchOpportunities(token: string, locationId: string): Promise<{ opportunities: Opportunity[]; pipelines: PipelineInfo[] }> {
@@ -212,9 +234,7 @@ async function fetchOpportunities(token: string, locationId: string): Promise<{ 
 
 async function fetchAppointments(token: string, locationId: string, range: DateRange): Promise<Appointment[]> {
   const { calendars = [] } = await ghl(token, "/calendars/", { query: { locationId }, version: "2021-04-15" });
-  // Leads in the range may book a few weeks ahead, so look past the end of the range.
-  const startTime = Date.parse(addDays(range.since, -1) + "T00:00:00Z");
-  const endTime = Date.parse(addDays(range.until, 45) + "T23:59:59Z");
+  const { apptFrom: startTime, apptTo: endTime } = activityBounds(range);
   const results = await Promise.all(
     calendars.slice(0, 25).map((cal: any) =>
       ghl(token, "/calendars/events", {
@@ -231,20 +251,41 @@ async function fetchAppointments(token: string, locationId: string, range: DateR
   }));
 }
 
-export type GhlActivity = Pick<GhlData, "leads" | "appointments" | "status">;
+export type GhlActivity = Pick<GhlData, "leads" | "appointments" | "status"> & {
+  /** Set when GHL had more leads than Pulse reads: only leads after this time are all there. */
+  leadsCompleteFrom?: string;
+};
 export type GhlPipeline = Pick<GhlData, "opportunities" | "pipelines" | "status">;
 
 const notConnected = { state: "off" as const, message: "Add the GHL location ID and token in Settings" };
+
+/** One range's share of activity fetched for a wider window: the same leads and appointments a direct fetch returns. */
+/** Whether `a` holds every lead and appointment of `range`, so slicing gives what a direct fetch would. */
+export function coversRange(a: GhlActivity, range: DateRange): boolean {
+  return !a.leadsCompleteFrom || activityBounds(range).leadsFrom > a.leadsCompleteFrom;
+}
+
+export function sliceActivity(a: GhlActivity, range: DateRange): GhlActivity {
+  const b = activityBounds(range);
+  return {
+    ...a,
+    leads: a.leads.filter((l) => l.createdAt >= b.leadsFrom && l.createdAt <= b.leadsTo),
+    appointments: a.appointments.filter((x) => {
+      const t = Date.parse(x.startTime);
+      return t >= b.apptFrom && t <= b.apptTo;
+    }),
+  };
+}
 
 /** Leads and appointments for one date range. */
 export async function fetchGhlActivity(client: ClientConfig, range: DateRange, token: string | undefined): Promise<GhlActivity> {
   if (!client.ghlLocationId || !token) return { leads: [], appointments: [], status: notConnected };
   try {
-    const [leads, appointments] = await Promise.all([
+    const [{ leads, completeFrom }, appointments] = await Promise.all([
       fetchLeads(token, client.ghlLocationId, range),
       fetchAppointments(token, client.ghlLocationId, range),
     ]);
-    return { leads, appointments, status: { state: "live" } };
+    return { leads, appointments, status: { state: "live" }, ...(completeFrom ? { leadsCompleteFrom: completeFrom } : {}) };
   } catch (e) {
     return { leads: [], appointments: [], status: { state: "error", message: errorText(e) } };
   }

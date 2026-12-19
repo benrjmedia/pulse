@@ -221,6 +221,16 @@ server instance shares it. Data younger than `CACHE_MINUTES` (default 15) is sho
 data, up to `CACHE_STALE_HOURS` (default 3), is shown straight away and refreshed in the
 background; the page says how old it is. Saving settings or "Refresh data" fetches everything fresh.
 
+Switching date ranges is instant once the cache is warm:
+
+- GHL leads and appointments are read once for a window that covers every range and its previous
+  period (about 3 months) and cut down per range, so a switch never goes back to GHL. A sub-account
+  with more leads in that window than Pulse reads (5,000) falls back to fetching the range itself.
+- After a page loads, the other ranges are fetched in the background (one at a time, at most every
+  5 minutes per client), so the next click is served from the cache.
+- The clicked tab lights up at once and the numbers fade until the new range arrives, so a slow
+  first switch still shows that something is happening.
+
 ## Code map
 
 ```

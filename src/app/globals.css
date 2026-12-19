@@ -157,3 +157,14 @@ table.data .num {
 .btn-danger {
   color: var(--bad-text);
 }
+
+/* Switching date range: fade the old numbers until the new ones arrive. The delay keeps quick
+   switches from flickering. The page header (first child) stays, so the tabs remain usable. */
+[data-range-content] > * {
+  transition: opacity 150ms ease;
+}
+body:has([data-switching]) [data-range-content] > :not(:first-child) {
+  opacity: 0.4;
+  transition-delay: 120ms;
+  pointer-events: none;
+}

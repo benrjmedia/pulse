@@ -42,7 +42,7 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
   const dates = days.map((d) => d.date);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5" data-range={key} data-range-content="">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <div className="text-xs text-ink-2">
@@ -109,7 +109,7 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
         <Section
           className="lg:col-span-7"
           title="Directions"
-          sub={`${r.directions.length} things to look at, most important first`}
+          sub={r.directions.length === 1 ? "1 thing to look at" : `${r.directions.length} things to look at, most important first`}
         >
           <DirectionList directions={r.directions} todos={await getTodos()} />
         </Section>
