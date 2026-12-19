@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { CampaignTable, ChannelTable, Funnel, LeadsTable, Pacing, StaleTable } from "@/components/blocks";
 import TrendChart from "@/components/TrendChart";
+import { getTodos } from "@/lib/todos";
 import { DirectionList, HealthChip, RangeTabs, RefreshLink, Section, Skeleton, SourceBadges, StatTile } from "@/components/ui";
 import { getClientReport } from "@/lib/data";
 import { parseRangeKey, prettyDate, todayLocal } from "@/lib/dates";
@@ -105,7 +106,7 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
           title="Directions"
           sub={`${r.directions.length} things to look at, most important first`}
         >
-          <DirectionList directions={r.directions} />
+          <DirectionList directions={r.directions} todos={await getTodos()} />
         </Section>
         <div className="space-y-5 lg:col-span-5">
           <Section title="Where leads drop off" sub="Paid leads only, from ad click to won job">

@@ -76,6 +76,28 @@ export async function writeRaw(value: unknown): Promise<void> {
   await rename(tmp, FILE);
 }
 
+// ---------- small JSON documents (team to-dos etc.) ----------
+
+/** Read a JSON file in the data folder (local / file storage only). */
+export async function readJsonFile<T>(name: string): Promise<T | null> {
+  try {
+    return JSON.parse(await readFile(path.join(/*turbopackIgnore: true*/ DATA_DIR, name), "utf8")) as T;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw e;
+  }
+}
+
+export async function writeJsonFile(name: string, value: unknown): Promise<void> {
+  const info = storageInfo();
+  if (!info.writable) throw new Error(info.problem);
+  await mkdir(DATA_DIR, { recursive: true });
+  const file = path.join(/*turbopackIgnore: true*/ DATA_DIR, name);
+  const tmp = `${file}.${process.pid}.tmp`;
+  await writeFile(tmp, JSON.stringify(value, null, 2), { mode: 0o600 });
+  await rename(tmp, file);
+}
+
 // ---------- encryption ----------
 
 let cachedKey: Buffer | null = null;

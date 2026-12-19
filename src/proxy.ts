@@ -5,6 +5,8 @@ import { NextResponse, type NextRequest } from "next/server";
  * browser asks for it. Leave it unset for local development.
  */
 export function proxy(request: NextRequest) {
+  // Vercel Cron can't log in; the cron route checks CRON_SECRET itself.
+  if (request.nextUrl.pathname.startsWith("/api/cron/")) return NextResponse.next();
   const password = process.env.DASHBOARD_PASSWORD;
   if (!password) return NextResponse.next();
   const user = process.env.DASHBOARD_USER || "team";

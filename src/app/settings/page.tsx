@@ -41,6 +41,7 @@ async function SettingsView({ searchParams }: { searchParams: PageProps<"/settin
   const storage = storageInfo();
   const open = process.env.NODE_ENV === "production" && !process.env.DASHBOARD_PASSWORD && process.env.ALLOW_OPEN_SETTINGS !== "true";
   const saved = typeof sp.saved === "string" ? sp.saved : null;
+  const cronReady = Boolean(process.env.CRON_SECRET);
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
@@ -70,6 +71,43 @@ async function SettingsView({ searchParams }: { searchParams: PageProps<"/settin
           <CredentialsForm section="google" fields={o.google} />
         </Section>
       </div>
+
+      <Section
+        title="Morning digest"
+        sub="Each client's fix-now items, sent on weekdays at about 7am (UK time)."
+        right={
+          <Link href="/digest" className="btn whitespace-nowrap">
+            Preview
+          </Link>
+        }
+      >
+        <div className="grid gap-x-5 md:grid-cols-2">
+          <CredentialsForm section="digest" fields={o.digest} testLabel="Send test now" />
+          <div className="space-y-2 p-4 text-[13px] text-ink-2">
+            <p>
+              <strong className="text-ink">Slack:</strong> posts to the channel the webhook was made for.
+            </p>
+            <p>
+              <strong className="text-ink">WhatsApp:</strong> in Make.com, start a scenario with a Custom webhook, paste its
+              URL here, then send the <code>text</code> field to your WhatsApp group (e.g. through GHL or WhatsApp Business).
+              Or copy it from the Preview page.
+            </p>
+            <p className="flex items-start gap-2">
+              <Dot on={cronReady} />
+              <span>
+                {cronReady ? (
+                  "Schedule is on (CRON_SECRET is set)."
+                ) : (
+                  <>
+                    Schedule is off: add <code>CRON_SECRET</code> (any long random string) in Vercel › Settings › Environment
+                    Variables and redeploy. Send test now works without it.
+                  </>
+                )}
+              </span>
+            </p>
+          </div>
+        </div>
+      </Section>
 
       <Section
         title="Clients"

@@ -91,7 +91,15 @@ function CredField({ f }: { f: FieldStatus }) {
   );
 }
 
-export function CredentialsForm({ section, fields }: { section: "meta" | "google"; fields: FieldStatus[] }) {
+export function CredentialsForm({
+  section,
+  fields,
+  testLabel = "Test connection",
+}: {
+  section: "meta" | "google" | "digest";
+  fields: FieldStatus[];
+  testLabel?: string;
+}) {
   const [state, action, pending] = useActionState<FormState, FormData>(connectionAction, {});
   const form = useRef<HTMLFormElement>(null);
   // Clear pasted secrets once they're safely saved.
@@ -109,11 +117,12 @@ export function CredentialsForm({ section, fields }: { section: "meta" | "google
           Save
         </button>
         <button name="intent" value="test" className="btn" disabled={pending}>
-          Test connection
+          {testLabel}
         </button>
         {pending && <span className="text-xs text-ink-2">Working…</span>}
       </div>
       {state.message && !pending && <Result ok={state.ok} message={state.message} />}
+      {state.results && !pending && <Results results={state.results} />}
     </form>
   );
 }

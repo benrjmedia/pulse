@@ -2,7 +2,10 @@
 
 import { refresh, revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { deleteClient, GOOGLE_FIELDS, loadSettings, META_FIELDS, saveClient, saveSection, slugify } from "@/lib/settings";
+import { runDigest } from "@/lib/digest";
+import {
+  deleteClient, DIGEST_FIELDS, GOOGLE_FIELDS, loadSettings, META_FIELDS, saveClient, saveSection, slugify, type Section,
+} from "@/lib/settings";
 import { testClient, testGoogle, testMeta, type TestResult } from "@/lib/testers";
 import type { ClientConfig } from "@/lib/types";
 
@@ -24,8 +27,9 @@ function blocked(): string | null {
 }
 
 export async function connectionAction(_prev: FormState, fd: FormData): Promise<FormState> {
-  const section = fd.get("section") === "google" ? "google" : "meta";
-  const fields = section === "meta" ? META_FIELDS : GOOGLE_FIELDS;
+  const raw = fd.get("section");
+  const section: Section = raw === "google" || raw === "digest" ? raw : "meta";
+  const fields = { meta: META_FIELDS, google: GOOGLE_FIELDS, digest: DIGEST_FIELDS }[section];
   const values: Record<string, string> = {};
   for (const f of fields) values[f.key] = String(fd.get(f.key) ?? "").trim();
 
@@ -33,6 +37,11 @@ export async function connectionAction(_prev: FormState, fd: FormData): Promise<
     const current = (await loadSettings())[section] as Record<string, string | undefined>;
     const merged = { ...current };
     for (const [k, v] of Object.entries(values)) if (v) merged[k] = v;
+    if (section === "digest") {
+      if (!merged.slackWebhookUrl && !merged.webhookUrl) return { ok: false, message: "Add a Slack or webhook URL first.", at: Date.now() };
+      const { results } = await runDigest(merged);
+      return { ok: results.every((r) => r.ok), results, at: Date.now() };
+    }
     const r = section === "meta" ? await testMeta(merged) : await testGoogle(merged);
     return { ok: r.ok, message: r.message, at: Date.now() };
   }

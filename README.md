@@ -10,6 +10,9 @@ about it.
 - **Directions**: a ranked to-do list per client and across all clients ("Pause X", "Scale Y by
   25%", "Call these 14 leads", "Fix show rate"), each with the numbers behind it and the exact action.
 - **Call list** of recent unbooked leads and **stuck deals** list, straight from GHL.
+- **Team to-dos**: mark a direction Done or Snooze it, and assign it to someone.
+- **Morning digest**: weekday-morning summary of every client's fix-now items, to Slack and/or
+  WhatsApp (through a Make.com or Zapier webhook).
 
 It ships with three demo clients on sample data, so it runs before any keys are added.
 
@@ -116,6 +119,35 @@ All rules are in `src/lib/directions.ts`, in plain code. Change thresholds there
 
 Severity sets the order: **Fix now** › **This week** › **Opportunity** › **FYI**. Client status is
 "At risk" with 2+ fix-now items and "Needs attention" with any other warning.
+
+## Team to-dos
+
+Every direction has **Done**, **Snooze** and **Assign**:
+
+- **Done** hides it for 3 days. If the problem is still there after that, it comes back.
+- **Snooze** hides it until tomorrow or for a week.
+- **Assign** puts a name on it. The name shows on the dashboard and in the digest.
+
+Hidden items sit under "N done or snoozed" at the bottom of each list, with **Undo**. They're left
+out of the fix-now count and the digest. State is kept in Redis (`pulse:todos`), or
+`data/todos.json` without it.
+
+## Morning digest
+
+On weekdays at 07:00 UTC (7am UK winter time, 8am summer) Vercel Cron calls `/api/cron/digest`
+(see `vercel.json`). Hobby plans run it some time in that hour. It fetches fresh data (which also
+warms the cache for the day) and sends each client's fix-now items, with the first step of each.
+
+1. Add `CRON_SECRET` (any long random string) to the Vercel project and redeploy. Vercel sends it
+   with each cron call; without it the route refuses to run.
+2. In **Settings › Morning digest**, add one or both:
+   - a **Slack incoming webhook URL** (Slack › Apps › Incoming Webhooks › pick a channel), and/or
+   - an **other webhook** (Make.com or Zapier). It receives JSON with `text` (WhatsApp formatting),
+     `slackText`, `date`, `fixNow`, `url` and `clients`. Forward `text` to a WhatsApp group.
+3. Click **Send test now**. The **Preview** page shows today's message with a "Copy for WhatsApp"
+   button.
+
+Links in the message use `APP_URL`, or the Vercel production address when that isn't set.
 
 ## Definitions
 

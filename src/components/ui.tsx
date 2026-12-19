@@ -1,3 +1,5 @@
+import { DirectionActions, HiddenNote } from "./DirectionActions";
+import { keysOf, knownOwners, todoFor, type Todos } from "@/lib/todo-shared";
 import Link from "next/link";
 import { RANGE_OPTIONS } from "@/lib/dates";
 import { pct } from "@/lib/format";
@@ -214,7 +216,18 @@ export function Section({
   );
 }
 
-export function DirectionItem({ d, showClient = false }: { d: Direction; showClient?: boolean }) {
+export function DirectionItem({
+  d,
+  showClient = false,
+  footer,
+  compact = false,
+}: {
+  d: Direction;
+  showClient?: boolean;
+  footer?: React.ReactNode;
+  /** Title only: for done / snoozed items. */
+  compact?: boolean;
+}) {
   return (
     <li className="flex gap-3 border-b border-line px-4 py-3.5 last:border-b-0">
       <div className="pt-0.5">
@@ -239,31 +252,78 @@ export function DirectionItem({ d, showClient = false }: { d: Direction; showCli
             </>
           )}
         </div>
-        <p className="text-sm font-semibold leading-snug">{d.title}</p>
-        <p className="mt-1 text-[13px] leading-relaxed text-ink-2">{d.why}</p>
-        <p className="mt-2 rounded-md bg-hover px-3 py-2 text-[13px] leading-relaxed">
-          <span className="font-semibold">Do this: </span>
-          {d.action}
-        </p>
+        <p className={`text-sm leading-snug ${compact ? "text-ink-2" : "font-semibold"}`}>{d.title}</p>
+        {!compact && (
+          <>
+            <p className="mt-1 text-[13px] leading-relaxed text-ink-2">{d.why}</p>
+            <p className="mt-2 rounded-md bg-hover px-3 py-2 text-[13px] leading-relaxed">
+              <span className="font-semibold">Do this: </span>
+              {d.action}
+            </p>
+          </>
+        )}
+        {footer}
       </div>
     </li>
   );
 }
 
-export function DirectionList({ directions, showClient = false, empty = "Nothing needs doing. Nice." }: { directions: Direction[]; showClient?: boolean; empty?: string }) {
-  if (!directions.length) {
-    return (
-      <div className="flex items-center gap-2 px-4 py-6 text-sm text-ink-2">
-        <SeverityIcon severity="good" /> {empty}
-      </div>
-    );
-  }
+export function DirectionList({
+  directions,
+  showClient = false,
+  empty = "Nothing needs doing. Nice.",
+  todos,
+  limit,
+}: {
+  directions: Direction[];
+  showClient?: boolean;
+  empty?: string;
+  /** Team to-dos: adds Done / Snooze / Assign and tucks away what's been dealt with. */
+  todos?: Todos;
+  limit?: number;
+}) {
+  const now = Date.now();
+  const rows = directions.map((d) => ({ d, t: todos ? todoFor(todos, d, now) : null }));
+  const open = rows.filter((r) => !r.t?.hidden).slice(0, limit);
+  const hidden = rows.filter((r) => r.t?.hidden);
+  const owners = todos ? knownOwners(todos) : [];
   return (
-    <ul>
-      {directions.map((d) => (
-        <DirectionItem key={`${d.clientSlug}-${d.id}`} d={d} showClient={showClient} />
-      ))}
-    </ul>
+    <>
+      {open.length ? (
+        <ul>
+          {open.map(({ d, t }) => (
+            <DirectionItem
+              key={`${d.clientSlug}-${d.id}`}
+              d={d}
+              showClient={showClient}
+              footer={todos && <DirectionActions keys={keysOf(d)} owner={t?.owner} owners={owners} />}
+            />
+          ))}
+        </ul>
+      ) : (
+        <div className="flex items-center gap-2 px-4 py-6 text-sm text-ink-2">
+          <SeverityIcon severity="good" /> {hidden.length ? "Everything here has been dealt with for now." : empty}
+        </div>
+      )}
+      {hidden.length > 0 && (
+        <details className="border-t border-line">
+          <summary className="cursor-pointer px-4 py-2.5 text-xs text-ink-2 hover:text-ink">
+            {hidden.length} done or snoozed
+          </summary>
+          <ul>
+            {hidden.map(({ d, t }) => (
+              <DirectionItem
+                key={`${d.clientSlug}-${d.id}`}
+                d={d}
+                showClient={showClient}
+                compact
+                footer={<HiddenNote keys={keysOf(d)} status={t?.status} until={t?.until} />}
+              />
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
   );
 }
 

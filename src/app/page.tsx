@@ -4,6 +4,9 @@ import { Suspense } from "react";
 import { getAllReports } from "@/lib/data";
 import { parseRangeKey, prettyDate } from "@/lib/dates";
 import { change, money, num, pct, ratio } from "@/lib/format";
+import { byPriority, mergeConnectionErrors } from "@/lib/priorities";
+import { todoFor } from "@/lib/todo-shared";
+import { getTodos } from "@/lib/todos";
 import type { ClientReport, Direction } from "@/lib/types";
 import {
   DirectionList, HealthChip, RangeTabs, RefreshLink, Section, SeverityCounts, SeverityIcon, Skeleton, StatTile,
@@ -15,30 +18,6 @@ export default function OverviewPage(props: PageProps<"/">) {
       <Overview searchParams={props.searchParams} />
     </Suspense>
   );
-}
-
-const SEV = { critical: 0, warning: 1, opportunity: 2, info: 3 } as const;
-
-/** The same broken connection on several clients (one shared token) is one job, not several. */
-function mergeConnectionErrors(directions: Direction[]): Direction[] {
-  const out: Direction[] = [];
-  const groups = new Map<string, Direction & { clients: { slug: string; name: string }[] }>();
-  for (const d of directions) {
-    if (!d.id.startsWith("source-")) {
-      out.push(d);
-      continue;
-    }
-    const key = `${d.id}|${d.why}`;
-    const g = groups.get(key);
-    if (g) g.clients.push({ slug: d.clientSlug, name: d.clientName });
-    else {
-      const first = { ...d, clients: [{ slug: d.clientSlug, name: d.clientName }] };
-      groups.set(key, first);
-      out.push(first);
-    }
-  }
-  for (const g of groups.values()) if (g.clients.length > 1) g.title = `${g.title} for ${g.clients.length} clients`;
-  return out;
 }
 
 /** Totals are only added up within one currency. */
@@ -75,16 +54,12 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/">["search
   const tracksBookings = reports.some((r) => r.bookingTracked);
   const fetchedAt = reports.map((r) => r.fetchedAt).filter((t): t is number => t != null);
 
+  const todos = await getTodos();
+  const isOpen = (d: Direction) => !todoFor(todos, d).hidden;
   const all = mergeConnectionErrors(reports.flatMap((r) => r.directions));
-  const critical = all.filter((d) => d.severity === "critical").length;
-  const top: Direction[] = all
-    .filter((d) => d.severity !== "info")
-    .sort((a, b) =>
-      SEV[a.severity] - SEV[b.severity] ||
-      // a broken connection makes every other number wrong, so it goes first
-      Number(b.id.startsWith("source-")) - Number(a.id.startsWith("source-")) ||
-      (b.impact ?? 0) - (a.impact ?? 0))
-    .slice(0, 10);
+  const critical = all.filter((d) => d.severity === "critical" && isOpen(d)).length;
+  // Hidden (done/snoozed) items are tucked away by DirectionList; it shows the top 10 open ones.
+  const top: Direction[] = all.filter((d) => d.severity !== "info").sort(byPriority);
 
   const demo = reports.some((r) => r.client.demo);
 
@@ -159,7 +134,8 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/">["search
               {reports.map((r) => {
                 const t = r.totals;
                 const over = t.cpl != null && t.cpl > r.client.targets.cpl;
-                const first = r.directions[0];
+                const open = r.directions.filter(isOpen);
+                const first = open[0];
                 return (
                   <tr key={r.client.slug}>
                     <td>
@@ -181,7 +157,7 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/">["search
                     <td className="num">{pct(t.bookingRate)}</td>
                     <td className="num">{pct(t.showRate)}</td>
                     <td className="num">{t.roas != null ? `${num(t.roas, 1)}×` : "–"}</td>
-                    <td><SeverityCounts directions={r.directions} /></td>
+                    <td><SeverityCounts directions={open} /></td>
                     <td className="max-w-[300px] truncate text-ink-2" title={first?.title}>{first?.title ?? "–"}</td>
                   </tr>
                 );
@@ -192,7 +168,7 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/">["search
       </Section>
 
       <Section title="Today's priorities" sub="The most important directions across every client, worst first.">
-        <DirectionList directions={top} showClient />
+        <DirectionList directions={top} showClient todos={todos} limit={10} />
       </Section>
     </div>
   );
