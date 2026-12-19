@@ -92,13 +92,31 @@ function contactName(c: any): string {
 
 // ---------- fetchers ----------
 
+const MAX_PAGES = 50;
+
+/** Run fn over items, at most `limit` at a time (GHL allows ~100 requests per 10s per location). */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let i = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (i < items.length) {
+      const n = i++;
+      out[n] = await fn(items[n]);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
+const pageNumbers = (total: number, size: number) =>
+  Array.from({ length: Math.min(Math.ceil(total / size), MAX_PAGES) - 1 }, (_, k) => k + 2);
+
 async function fetchLeads(token: string, locationId: string, range: DateRange): Promise<Lead[]> {
   // Pad by a day either side for timezone differences; exact local-date filtering happens in metrics.
   const gt = addDays(range.since, -1) + "T00:00:00.000Z";
   const lt = addDays(range.until, 1) + "T23:59:59.999Z";
-  const contacts: any[] = [];
-  for (let page = 1; page <= 30; page++) {
-    const json = await ghl(token, "/contacts/search", {
+  const search = (page: number) =>
+    ghl(token, "/contacts/search", {
       method: "POST",
       body: {
         locationId,
@@ -108,12 +126,23 @@ async function fetchLeads(token: string, locationId: string, range: DateRange): 
         sort: [{ field: "dateAdded", direction: "desc" }],
       },
     });
-    const batch: any[] = json.contacts ?? [];
-    contacts.push(...batch);
-    if (batch.length < 100) break;
+  const first = await search(1);
+  const contacts: any[] = [...(first.contacts ?? [])];
+  const total = Number(first.total) || 0;
+  if (contacts.length === 100 && total > 100) {
+    const rest = await mapLimit(pageNumbers(total, 100), 5, (p) => search(p).then((j) => j.contacts ?? []));
+    contacts.push(...rest.flat());
+  } else if (contacts.length === 100) {
+    // No total in the response: page through one at a time.
+    for (let page = 2; page <= MAX_PAGES; page++) {
+      const batch: any[] = (await search(page)).contacts ?? [];
+      contacts.push(...batch);
+      if (batch.length < 100) break;
+    }
   }
+  const seen = new Set<string>();
   return contacts
-    .filter((c) => c.dateAdded && c.dateAdded >= gt && c.dateAdded <= lt)
+    .filter((c) => c.dateAdded && c.dateAdded >= gt && c.dateAdded <= lt && !seen.has(c.id) && seen.add(c.id))
     .map((c) => ({
       id: c.id,
       name: contactName(c),
@@ -133,21 +162,33 @@ async function fetchOpportunities(token: string, locationId: string): Promise<Op
     );
   }
 
-  const out: any[] = [];
-  let startAfter: string | undefined;
-  let startAfterId: string | undefined;
-  for (let page = 0; page < 30; page++) {
-    const json = await ghl(token, "/opportunities/search", {
-      query: { location_id: locationId, status: "all", limit: 100, startAfter, startAfterId },
-    });
-    const batch: any[] = json.opportunities ?? [];
-    out.push(...batch);
-    startAfter = json.meta?.startAfter != null ? String(json.meta.startAfter) : undefined;
-    startAfterId = json.meta?.startAfterId;
-    if (batch.length < 100 || !startAfterId) break;
+  const search = (query: Record<string, string | number | undefined>) =>
+    ghl(token, "/opportunities/search", { query: { location_id: locationId, status: "all", limit: 100, ...query } });
+  const first = await search({});
+  const out: any[] = [...(first.opportunities ?? [])];
+  const total = Number(first.meta?.total) || 0;
+  if (out.length === 100) {
+    // Fetch the remaining pages in parallel by page number. If the API ignores the page
+    // number (page 2 repeats page 1), fall back to following the cursor one page at a time.
+    const rest = total > 100
+      ? await mapLimit(pageNumbers(total, 100), 5, (p) => search({ page: p }).then((j) => j.opportunities ?? []))
+      : [];
+    const firstIds = new Set(out.map((o) => o.id));
+    if (rest.length && rest[0].length && !rest[0].some((o: any) => firstIds.has(o.id))) {
+      out.push(...rest.flat());
+    } else {
+      let meta = first.meta;
+      for (let page = 1; page < MAX_PAGES && meta?.startAfterId; page++) {
+        const json = await search({ startAfter: meta.startAfter != null ? String(meta.startAfter) : undefined, startAfterId: meta.startAfterId });
+        const batch: any[] = json.opportunities ?? [];
+        out.push(...batch);
+        if (batch.length < 100) break;
+        meta = json.meta;
+      }
+    }
   }
-
-  return out.map((o) => {
+  const seen = new Set<string>();
+  return out.filter((o) => o?.id && !seen.has(o.id) && seen.add(o.id)).map((o) => {
     const s = stages.get(o.pipelineStageId);
     return {
       id: o.id,
@@ -186,28 +227,31 @@ async function fetchAppointments(token: string, locationId: string, range: DateR
   }));
 }
 
-export async function fetchGhl(client: ClientConfig, range: DateRange, token: string | undefined): Promise<GhlData> {
-  if (!client.ghlLocationId || !token) {
-    return {
-      leads: [],
-      opportunities: [],
-      appointments: [],
-      status: { state: "off", message: "Add the GHL location ID and token in Settings" },
-    };
-  }
+export type GhlActivity = Pick<GhlData, "leads" | "appointments" | "status">;
+export type GhlPipeline = Pick<GhlData, "opportunities" | "status">;
+
+const notConnected = { state: "off" as const, message: "Add the GHL location ID and token in Settings" };
+
+/** Leads and appointments for one date range. */
+export async function fetchGhlActivity(client: ClientConfig, range: DateRange, token: string | undefined): Promise<GhlActivity> {
+  if (!client.ghlLocationId || !token) return { leads: [], appointments: [], status: notConnected };
   try {
-    const [leads, opportunities, appointments] = await Promise.all([
+    const [leads, appointments] = await Promise.all([
       fetchLeads(token, client.ghlLocationId, range),
-      fetchOpportunities(token, client.ghlLocationId),
       fetchAppointments(token, client.ghlLocationId, range),
     ]);
-    return { leads, opportunities, appointments, status: { state: "live" } };
+    return { leads, appointments, status: { state: "live" } };
   } catch (e) {
-    return {
-      leads: [],
-      opportunities: [],
-      appointments: [],
-      status: { state: "error", message: errorText(e) },
-    };
+    return { leads: [], appointments: [], status: { state: "error", message: errorText(e) } };
+  }
+}
+
+/** Every opportunity in the sub-account. The same for any date range, so it's fetched once. */
+export async function fetchGhlPipeline(client: ClientConfig, token: string | undefined): Promise<GhlPipeline> {
+  if (!client.ghlLocationId || !token) return { opportunities: [], status: notConnected };
+  try {
+    return { opportunities: await fetchOpportunities(token, client.ghlLocationId), status: { state: "live" } };
+  } catch (e) {
+    return { opportunities: [], status: { state: "error", message: errorText(e) } };
   }
 }

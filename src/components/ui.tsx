@@ -171,11 +171,17 @@ export function RangeTabs({ current, basePath }: { current: RangeKey; basePath: 
   );
 }
 
-export function RefreshLink({ basePath, range }: { basePath: string; range: RangeKey }) {
+export function RefreshLink({ basePath, range, fetchedAt }: { basePath: string; range: RangeKey; fetchedAt?: number }) {
+  const mins = fetchedAt ? Math.max(0, Math.round((Date.now() - fetchedAt) / 60_000)) : null;
+  const age =
+    mins == null ? null : mins < 1 ? "Updated just now" : mins < 90 ? `Updated ${mins} min ago` : `Updated ${Math.round(mins / 60)}h ago`;
   return (
-    <Link href={`${basePath}?range=${range}&fresh=1`} className="text-xs text-ink-2 underline-offset-2 hover:text-ink hover:underline">
-      Refresh data
-    </Link>
+    <span className="text-xs text-ink-2">
+      {age && <span title="Data is kept for a few minutes so pages load fast">{age} · </span>}
+      <Link href={`${basePath}?range=${range}&fresh=1`} className="underline-offset-2 hover:text-ink hover:underline">
+        Refresh data
+      </Link>
+    </span>
   );
 }
 
@@ -222,9 +228,14 @@ export function DirectionItem({ d, showClient = false }: { d: Direction; showCli
           {showClient && (
             <>
               <span aria-hidden="true">·</span>
-              <Link href={`/clients/${d.clientSlug}`} className="font-medium text-ink underline-offset-2 hover:underline">
-                {d.clientName}
-              </Link>
+              {(d.clients ?? [{ slug: d.clientSlug, name: d.clientName }]).map((c, i) => (
+                <span key={c.slug}>
+                  {i > 0 && ", "}
+                  <Link href={`/clients/${c.slug}`} className="font-medium text-ink underline-offset-2 hover:underline">
+                    {c.name}
+                  </Link>
+                </span>
+              ))}
             </>
           )}
         </div>

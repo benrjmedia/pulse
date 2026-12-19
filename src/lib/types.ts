@@ -42,6 +42,8 @@ export type SourceState = "live" | "demo" | "off" | "error";
 export interface SourceStatus {
   state: SourceState;
   message?: string;
+  /** When this data was fetched from the API (ms since epoch); cached data can be a little old. */
+  fetchedAt?: number;
 }
 
 export interface AdCampaign {
@@ -151,6 +153,8 @@ export interface Totals {
   spend: number;
   platformLeads: number;
   ghlLeads: number;
+  /** GHL leads from paid channels whose spend we have (a failing source's leads are left out). */
+  paidLeads: number;
   booked: number;
   bookingRate: number | null;
   showRate: number | null;
@@ -193,6 +197,8 @@ export interface Direction {
   impact?: number;
   clientSlug: string;
   clientName: string;
+  /** Set when one direction covers several clients (e.g. the same token failing for all). */
+  clients?: { slug: string; name: string }[];
 }
 
 export interface ClientReport {
@@ -211,6 +217,12 @@ export interface ClientReport {
   attributionCoverage: { meta: number | null; google: number | null };
   unattributedLeads: number;
   pacing: { avgDailySpend: number; projectedMonth: number; monthlyBudget?: number } | null;
+  /** False when GHL has no calendar appointments at all, so booking numbers mean nothing. */
+  bookingTracked: boolean;
+  /** Open deals created more than OLD_DEAL_DAYS ago: pipeline clutter, not live deals. */
+  oldOpenDeals: { count: number; value: number };
+  /** When the oldest of the live data on this report was fetched. */
+  fetchedAt?: number;
   directions: Direction[];
   health: "on_track" | "attention" | "at_risk";
 }

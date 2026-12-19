@@ -185,13 +185,18 @@ export function buildDirections(r: ReportBase): Direction[] {
   const waiting = r.leadsToAction;
   if (waiting.length >= 3) {
     const fresh = waiting.filter((l) => l.ageHours <= 72).length;
+    const recent = fresh ? ` (${fresh} came in the last 3 days)` : "";
     add({
       id: "speed-to-lead",
-      severity: waiting.length >= 20 || (T.bookingRate ?? 1) < bookingTarget * 0.75 ? "critical" : "warning",
+      severity: waiting.length >= 20 || (T.bookingRate != null && T.bookingRate < bookingTarget * 0.75) ? "critical" : "warning",
       area: "Sales",
-      title: `${waiting.length} leads from the last 7 days haven't booked: call them today`,
-      why: `Booking rate is ${pct(T.bookingRate)} vs a ${pct(bookingTarget)} target. ${waiting.length} recent leads have no appointment and haven't moved past the first stage${fresh ? ` (${fresh} came in the last 3 days)` : ""}. Leads called within 5 minutes book far more often than ones called an hour later.`,
-      action: "Work the call list below, newest first. Then check speed to lead: is the AI agent replying instantly and pushing for a booking? Add a 3-day SMS/WhatsApp follow-up for anyone who doesn't book.",
+      title: r.bookingTracked
+        ? `${waiting.length} leads from the last 7 days haven't booked: call them today`
+        : `${waiting.length} leads from the last 7 days are still at the first stage: call them today`,
+      why: r.bookingTracked
+        ? `Booking rate is ${pct(T.bookingRate)} vs a ${pct(bookingTarget)} target. ${waiting.length} recent leads have no appointment and haven't moved past the first stage${recent}. Leads called within 5 minutes book far more often than ones called an hour later.`
+        : `${waiting.length} recent leads haven't moved past the first pipeline stage${recent}. Leads contacted within 5 minutes convert far more often than ones contacted an hour later.`,
+      action: "Work the call list below, newest first. Then check speed to lead: is the AI agent replying instantly and pushing for the next step? Add a 3-day SMS/WhatsApp follow-up for anyone who goes quiet.",
       impact: waiting.length * target,
     });
   }
@@ -237,6 +242,28 @@ export function buildDirections(r: ReportBase): Direction[] {
     });
   }
 
+  if (r.oldOpenDeals.count >= 10) {
+    add({
+      id: "old-open-deals",
+      severity: "info",
+      area: "Sales",
+      title: `${num(r.oldOpenDeals.count)} open deals are over 90 days old`,
+      why: `They${r.oldOpenDeals.value ? ` add ${m(r.oldOpenDeals.value)} to the pipeline and` : ""} make it look healthier than it is. They're left out of the stuck-deals list.`,
+      action: "In GHL › Opportunities, filter by created date older than 90 days and bulk-mark them Lost (or Won if they closed). A monthly tidy-up keeps the pipeline honest.",
+    });
+  }
+
+  if (!r.bookingTracked && T.ghlLeads >= 5) {
+    add({
+      id: "no-bookings-tracked",
+      severity: "info",
+      area: "Tracking",
+      title: "No calendar bookings in GHL",
+      why: "This client has no appointments in GHL calendars for this period, so booked, show rate and cost per booking are shown as –.",
+      action: "If they book by phone or WhatsApp handover, that's expected. If they should be booking through a GHL calendar, check the booking link and calendar are the ones connected to this sub-account.",
+    });
+  }
+
   // ---- money: ROAS, CPL trend, pacing
   const minRoas = client.targets.minRoas;
   if (minRoas && T.roas != null && range.days >= 14 && T.spend >= 5 * target && T.roas < minRoas) {
@@ -251,8 +278,7 @@ export function buildDirections(r: ReportBase): Direction[] {
   }
 
   // Only compare periods with enough leads on both sides to mean something.
-  const paidLeads = (t: { spend: number; cpl: number | null }) => (t.cpl ? t.spend / t.cpl : 0);
-  const enough = paidLeads(T) >= 20 && paidLeads(r.prevTotals) >= 20;
+  const enough = T.paidLeads >= 20 && r.prevTotals.paidLeads >= 20;
   const cplChange = enough ? change(T.cpl, r.prevTotals.cpl) : null;
   if (cplChange != null && cplChange > 0.25 && (T.cpl ?? 0) > target * 0.9) {
     add({

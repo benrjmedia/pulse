@@ -8,6 +8,7 @@ import type {
 
 const HOUR = 3_600_000;
 const STALE_DAYS = 14;
+const OLD_DEAL_DAYS = 90; // open deals older than this are clutter to clean up, not live deals
 const CALL_WINDOW_HOURS = 7 * 24; // older unbooked leads belong in nurture, not today's call list
 const CHANNELS: Channel[] = ["meta", "google", "other"];
 
@@ -25,10 +26,15 @@ interface Analysis {
   revenueByContact: Map<string, number>;
   channels: ChannelMetrics[];
   totals: Totals;
+  bookingTracked: boolean;
 }
+
+const hasData = (state: string) => state === "live" || state === "demo";
 
 function analyse(snap: Snapshot, range: DateRange, now: number): Analysis {
   const leads = snap.ghl.leads.filter((l) => inRange(l.createdAt, range));
+  // Booking numbers only mean something if the client books through GHL calendars.
+  const bookingTracked = !hasData(snap.ghl.status.state) || snap.ghl.appointments.length > 0;
 
   const booked = new Set<string>();
   const showed = new Set<string>();
@@ -52,7 +58,8 @@ function analyse(snap: Snapshot, range: DateRange, now: number): Analysis {
     const won = chLeads.filter((l) => revenueByContact.has(l.id));
     const revenue = won.reduce((s, l) => s + (revenueByContact.get(l.id) ?? 0), 0);
     const bookedCount = chLeads.filter((l) => booked.has(l.id)).length;
-    const paid = channel !== "other";
+    // Cost metrics need the channel's spend: skip them if its ad account isn't connected or is failing.
+    const paid = channel !== "other" && hasData(snap[channel].status.state);
     return {
       channel,
       spend,
@@ -65,13 +72,13 @@ function analyse(snap: Snapshot, range: DateRange, now: number): Analysis {
       won: won.length,
       revenue,
       cpl: paid ? ratio(spend, chLeads.length) : null,
-      costPerBooking: paid ? ratio(spend, bookedCount) : null,
+      costPerBooking: paid && bookingTracked ? ratio(spend, bookedCount) : null,
       roas: paid ? ratio(revenue, spend) : null,
       matchRate: paid ? ratio(chLeads.length, platformLeads) : null,
     };
   });
 
-  const paid = channels.filter((c) => c.channel !== "other");
+  const paid = channels.filter((c) => c.channel !== "other" && hasData(snap[c.channel].status.state));
   const sum = (arr: ChannelMetrics[], k: keyof ChannelMetrics) => arr.reduce((s, c) => s + (c[k] as number), 0);
   const spend = sum(paid, "spend");
 
@@ -89,18 +96,24 @@ function analyse(snap: Snapshot, range: DateRange, now: number): Analysis {
     spend,
     platformLeads: sum(paid, "platformLeads"),
     ghlLeads: leads.length,
+    paidLeads: sum(paid, "ghlLeads"),
     booked: sum(channels, "booked"),
-    bookingRate: ratio(sum(channels, "booked"), leads.length),
+    bookingRate: bookingTracked ? ratio(sum(channels, "booked"), leads.length) : null,
     showRate: ratio(s, n),
     won: sum(channels, "won"),
     revenue: sum(channels, "revenue"),
     // Cost metrics only count leads that came from the paid channels.
     cpl: ratio(spend, sum(paid, "ghlLeads")),
-    costPerBooking: ratio(spend, sum(paid, "booked")),
+    costPerBooking: bookingTracked ? ratio(spend, sum(paid, "booked")) : null,
     roas: ratio(sum(paid, "revenue"), spend),
   };
 
-  return { leads, booked, showed, revenueByContact, channels, totals };
+  return { leads, booked, showed, revenueByContact, channels, totals, bookingTracked };
+}
+
+function oldest(statuses: { fetchedAt?: number }[]): number | undefined {
+  const t = statuses.map((x) => x.fetchedAt).filter((x): x is number => x != null);
+  return t.length ? Math.min(...t) : undefined;
 }
 
 export function buildReport(
@@ -183,12 +196,19 @@ export function buildReport(
     .filter((l) => l.ageHours >= 1 && l.ageHours <= CALL_WINDOW_HOURS)
     .sort((x, y) => x.ageHours - y.ageHours);
 
-  // ---- real deals (booked/quoted or valued) that haven't moved for STALE_DAYS
-  const staleDeals: StaleDeal[] = cur.ghl.opportunities
-    .filter((o) => o.status === "open" && (o.value > 0 || o.stageIndex >= 2))
-    .map((o) => ({ ...o, daysInStage: (now - Date.parse(o.lastStageChangeAt ?? o.createdAt)) / (24 * HOUR) }))
+  // ---- live deals that have stalled: past the first stage (someone engaged), created in
+  // the last OLD_DEAL_DAYS, and no stage change for STALE_DAYS. A value alone doesn't make
+  // a deal live: many accounts put a default value on every new lead.
+  const DAY = 24 * HOUR;
+  const openDeals = cur.ghl.opportunities.filter((o) => o.status === "open");
+  const isOld = (o: Opportunity) => now - Date.parse(o.createdAt) > OLD_DEAL_DAYS * DAY;
+  const staleDeals: StaleDeal[] = openDeals
+    .filter((o) => o.stageIndex >= 1 && !isOld(o))
+    .map((o) => ({ ...o, daysInStage: (now - Date.parse(o.lastStageChangeAt ?? o.createdAt)) / DAY }))
     .filter((o) => o.daysInStage >= STALE_DAYS)
     .sort((x, y) => y.value - x.value || y.daysInStage - x.daysInStage);
+  const old = openDeals.filter(isOld);
+  const oldOpenDeals = { count: old.length, value: old.reduce((s, o) => s + o.value, 0) };
 
   // ---- appointments that already happened in the range
   const pastAppointments = { showed: 0, noshow: 0, unmarked: 0 };
@@ -224,6 +244,9 @@ export function buildReport(
     attributionCoverage: coverage,
     unattributedLeads: a.leads.filter((l) => l.channel === "other" && l.sourceLabel === "Unknown").length,
     pacing,
+    bookingTracked: a.bookingTracked,
+    oldOpenDeals,
+    fetchedAt: oldest([cur.meta.status, cur.google.status, cur.ghl.status, prev.meta.status, prev.google.status, prev.ghl.status]),
   };
   const directions = buildDirections(base);
   const critical = directions.filter((d) => d.severity === "critical").length;

@@ -56,7 +56,7 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
           </div>
         </div>
         <div className="flex items-center gap-3">
-          <RefreshLink basePath={base} range={key} />
+          <RefreshLink basePath={base} range={key} fetchedAt={r.fetchedAt} />
           <RangeTabs current={key} basePath={base} />
         </div>
       </div>
@@ -67,7 +67,7 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
           value={money(T.spend, c)}
           delta={change(T.spend, P.spend)}
           upIsGood={null}
-          sub={`Meta ${money(meta.spend, c)} · Google ${money(google.spend, c)}`}
+          sub={`Meta ${r.sources.meta.state === "error" ? "failing" : money(meta.spend, c)} · Google ${r.sources.google.state === "error" ? "failing" : money(google.spend, c)}`}
         />
         <StatTile
           label="Leads in GHL"
@@ -84,9 +84,9 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
         />
         <StatTile
           label="Booked"
-          value={num(T.booked)}
-          delta={change(T.booked, P.booked)}
-          sub={`${pct(T.bookingRate)} of leads · ${pct(T.showRate)} show rate`}
+          value={r.bookingTracked ? num(T.booked) : "–"}
+          delta={r.bookingTracked ? change(T.booked, P.booked) : null}
+          sub={r.bookingTracked ? `${pct(T.bookingRate)} of leads · ${pct(T.showRate)} show rate` : "No GHL calendar bookings"}
         />
         <StatTile
           label="Won revenue"

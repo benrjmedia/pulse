@@ -33,7 +33,10 @@ export function storageInfo(): { kind: "redis" | "file"; writable: boolean; prob
   return { kind: "file", writable: true };
 }
 
-async function redis(cmd: unknown[]): Promise<any> {
+export const hasRedis = () => redisConfig() !== null;
+
+/** Run one Redis command over Upstash's REST API. */
+export async function redis(cmd: unknown[]): Promise<any> {
   const cfg = redisConfig()!;
   const res = await fetch(cfg.url, {
     method: "POST",

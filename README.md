@@ -103,9 +103,11 @@ All rules are in `src/lib/directions.ts`, in plain code. Change thresholds there
 | Weak hook | Meta link CTR under 0.8% on 5k+ impressions |
 | Losing on Ad Rank | Google losing 35%+ of searches to rank |
 | Call these leads | 3+ leads from the last 7 days with no appointment and still in the first stages |
+| No calendar bookings | GHL has no calendar appointments at all for the period (FYI; booked, show rate and cost per booking show as –) |
 | Show rate | Under target with 5+ marked appointments |
 | Unmarked appointments | 30%+ of past appointments have no showed/no-show outcome |
-| Stuck deals | 3+ booked/quoted/valued deals with no stage change for 14 days |
+| Stuck deals | 3+ open deals past the first stage, created in the last 90 days, with no stage change for 14 days |
+| Old open deals | 10+ open deals created over 90 days ago (FYI: mark them Won or Lost) |
 | ROAS | Under `minRoas` over 14+ days |
 | CPL trend | True CPL up 25%+ or down 20%+ on the previous period (needs 20+ leads in each) |
 | Budget pacing | Projected month spend over 110% or under 85% of `monthlyBudget` |
@@ -117,7 +119,8 @@ Severity sets the order: **Fix now** › **This week** › **Opportunity** › *
 ## Definitions
 
 - **Leads in GHL**: contacts created in the period (all sources). True CPL, cost per booking and
-  ROAS only use leads credited to Meta or Google.
+  ROAS only use leads credited to Meta or Google, and only for a platform whose spend we have
+  (while Meta is failing, its leads are left out instead of making CPL look cheap).
 - **Booked**: the lead has a non-cancelled appointment on any calendar.
 - **Show rate**: showed ÷ (showed + no-show), for appointments that took place in the period.
 - **Won revenue**: value of won opportunities belonging to leads created in the period. It keeps
@@ -142,7 +145,10 @@ Severity sets the order: **Fix now** › **This week** › **Opportunity** › *
    changing it makes saved tokens unreadable).
 4. Deploy, open **Settings** and connect everything there.
 
-Data is cached for `CACHE_MINUTES` (default 10); saving settings or "Refresh data" skips the cache.
+Each source (Meta, Google, GHL leads, GHL pipeline) is cached on its own, in Redis so every
+server instance shares it. Data younger than `CACHE_MINUTES` (default 15) is shown as is. Older
+data, up to `CACHE_STALE_HOURS` (default 3), is shown straight away and refreshed in the
+background; the page says how old it is. Saving settings or "Refresh data" fetches everything fresh.
 
 ## Code map
 

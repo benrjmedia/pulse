@@ -13,7 +13,7 @@ export function Funnel({ r }: { r: ClientReport }) {
     { label: "Booked", value: sum("booked"), note: "have an appointment" },
     { label: "Showed", value: sum("showed"), note: "marked showed" },
     { label: "Won", value: sum("won"), note: money(paid.reduce((s, c) => s + c.revenue, 0), r.client.currency) },
-  ];
+  ].filter((s) => r.bookingTracked || (s.label !== "Booked" && s.label !== "Showed"));
   const max = Math.max(1, ...steps.map((s) => s.value));
   const other = r.channels.find((c) => c.channel === "other");
   return (
@@ -39,7 +39,7 @@ export function Funnel({ r }: { r: ClientReport }) {
       </ol>
       {other && other.ghlLeads > 0 && (
         <p className="mt-3 text-xs text-ink-2">
-          Plus {other.ghlLeads} organic / unattributed leads ({other.booked} booked, {money(other.revenue, r.client.currency)} won), not counted above.
+          Plus {other.ghlLeads} organic / unattributed leads ({r.bookingTracked ? `${other.booked} booked, ` : ""}{money(other.revenue, r.client.currency)} won), not counted above.
         </p>
       )}
     </div>
@@ -125,7 +125,7 @@ export function ChannelTable({ r }: { r: ClientReport }) {
                 <td className="num font-medium">{num(ch.ghlLeads)}</td>
                 <td className="num">{pct(ch.matchRate)}</td>
                 <td className="num font-medium">{money(ch.cpl, c)}</td>
-                <td className="num">{num(ch.booked)}</td>
+                <td className="num">{r.bookingTracked ? num(ch.booked) : "–"}</td>
                 <td className="num">{money(ch.costPerBooking, c)}</td>
                 <td className="num">{num(ch.won)}</td>
                 <td className="num">{money(ch.revenue, c)}</td>

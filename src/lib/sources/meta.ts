@@ -18,11 +18,40 @@ function graphUrl(path: string, params: Record<string, string>, creds: MetaCreds
   return url;
 }
 
+const RATE_LIMIT_CODES = new Set([4, 17, 32, 613, 80000, 80003, 80004]);
+
+/** What to do about a Meta error, in plain words. Empty when there's nothing specific to say. */
+export function metaHint(e: { code?: number; error_subcode?: number; message?: string }): string {
+  const code = Number(e.code);
+  const msg = String(e.message ?? "");
+  if (/api access blocked/i.test(msg)) {
+    return "Meta has blocked the app this token belongs to, so every call fails. Open developers.facebook.com › My Apps › that app and check the alerts on its dashboard (usually Business Verification, a Data Use Checkup or a policy restriction). Once it's cleared, or with a token from a different, verified app, Test connection in Settings will pass.";
+  }
+  if (code === 190) return "The token has expired or was revoked. Generate a new System User token and paste it in Settings.";
+  if (RATE_LIMIT_CODES.has(code)) return "Meta's rate limit was hit. It clears by itself, usually within an hour.";
+  if (code === 100 && /does not exist|cannot be loaded|missing permission/i.test(msg)) {
+    return "Check the ad account ID, and that the ad account is assigned to the System User in Business Settings › Users › System users › Assign assets.";
+  }
+  if (code === 10 || code === 200 || code === 294) {
+    return "The token can't read this ad account. In Business Settings, assign the ad account to the System User (at least 'View performance') and make sure the token has ads_read.";
+  }
+  return "";
+}
+
+function metaError(json: any, status: number): Error {
+  const e = json?.error ?? {};
+  const code = e.code != null ? ` (code ${e.code}${e.error_subcode ? `, subcode ${e.error_subcode}` : ""})` : "";
+  const user = [e.error_user_title, e.error_user_msg].filter((x) => x && x !== e.message).join(": ");
+  const hint = metaHint(e);
+  const text = `Meta API: ${String(e.message ?? `HTTP ${status}`).replace(/\.$/, "")}${code}.${user ? ` ${user}.` : ""}${hint ? ` ${hint}` : ""}`;
+  return new Error(text);
+}
+
 /** GET a single Graph API object. */
 export async function graphGet(path: string, params: Record<string, string>, creds: MetaCreds): Promise<any> {
   const res = await fetch(graphUrl(path, params, creds), { cache: "no-store" });
   const json: any = await res.json().catch(() => ({}));
-  if (!res.ok || json.error) throw new Error(`Meta API: ${json.error?.message ?? `HTTP ${res.status}`}`);
+  if (!res.ok || json.error) throw metaError(json, res.status);
   return json;
 }
 
@@ -35,9 +64,7 @@ export async function graphList(path: string, params: Record<string, string>, cr
   for (let page = 0; next && page < 25; page++) {
     const res: Response = await fetch(next, { cache: "no-store" });
     const json: any = await res.json().catch(() => ({}));
-    if (!res.ok || json.error) {
-      throw new Error(`Meta API: ${json.error?.message ?? `HTTP ${res.status}`}`);
-    }
+    if (!res.ok || json.error) throw metaError(json, res.status);
     rows.push(...(json.data ?? []));
     next = json.paging?.next;
   }
