@@ -1,6 +1,6 @@
 import { errorText } from "../format";
 import { addDays } from "../dates";
-import type { Appointment, Channel, ClientConfig, DateRange, GhlData, Lead, OppStatus, Opportunity } from "../types";
+import type { Appointment, Channel, ClientConfig, DateRange, GhlData, Lead, OppStatus, Opportunity, PipelineInfo } from "../types";
 
 const BASE = "https://services.leadconnectorhq.com";
 
@@ -153,13 +153,14 @@ async function fetchLeads(token: string, locationId: string, range: DateRange): 
     }));
 }
 
-async function fetchOpportunities(token: string, locationId: string): Promise<Opportunity[]> {
-  const { pipelines = [] } = await ghl(token, "/opportunities/pipelines", { query: { locationId } });
+async function fetchOpportunities(token: string, locationId: string): Promise<{ opportunities: Opportunity[]; pipelines: PipelineInfo[] }> {
+  const { pipelines: raw = [] } = await ghl(token, "/opportunities/pipelines", { query: { locationId } });
   const stages = new Map<string, { pipeline: string; stage: string; index: number }>();
-  for (const p of pipelines) {
-    (p.stages ?? []).forEach((s: any, i: number) =>
-      stages.set(s.id, { pipeline: p.name, stage: s.name, index: s.position ?? i }),
-    );
+  const pipelines: PipelineInfo[] = [];
+  for (const p of raw) {
+    const ordered = [...(p.stages ?? [])].sort((a: any, b: any) => (a.position ?? 0) - (b.position ?? 0));
+    ordered.forEach((s: any, i: number) => stages.set(s.id, { pipeline: p.name, stage: s.name, index: i }));
+    pipelines.push({ name: p.name, stages: ordered.map((s: any) => String(s.name)) });
   }
 
   const search = (query: Record<string, string | number | undefined>) =>
@@ -188,7 +189,7 @@ async function fetchOpportunities(token: string, locationId: string): Promise<Op
     }
   }
   const seen = new Set<string>();
-  return out.filter((o) => o?.id && !seen.has(o.id) && seen.add(o.id)).map((o) => {
+  const opportunities = out.filter((o) => o?.id && !seen.has(o.id) && seen.add(o.id)).map((o): Opportunity => {
     const s = stages.get(o.pipelineStageId);
     return {
       id: o.id,
@@ -204,6 +205,7 @@ async function fetchOpportunities(token: string, locationId: string): Promise<Op
       lastStatusChangeAt: o.lastStatusChangeAt,
     };
   });
+  return { opportunities, pipelines };
 }
 
 async function fetchAppointments(token: string, locationId: string, range: DateRange): Promise<Appointment[]> {
@@ -228,7 +230,7 @@ async function fetchAppointments(token: string, locationId: string, range: DateR
 }
 
 export type GhlActivity = Pick<GhlData, "leads" | "appointments" | "status">;
-export type GhlPipeline = Pick<GhlData, "opportunities" | "status">;
+export type GhlPipeline = Pick<GhlData, "opportunities" | "pipelines" | "status">;
 
 const notConnected = { state: "off" as const, message: "Add the GHL location ID and token in Settings" };
 
@@ -248,10 +250,10 @@ export async function fetchGhlActivity(client: ClientConfig, range: DateRange, t
 
 /** Every opportunity in the sub-account. The same for any date range, so it's fetched once. */
 export async function fetchGhlPipeline(client: ClientConfig, token: string | undefined): Promise<GhlPipeline> {
-  if (!client.ghlLocationId || !token) return { opportunities: [], status: notConnected };
+  if (!client.ghlLocationId || !token) return { opportunities: [], pipelines: [], status: notConnected };
   try {
-    return { opportunities: await fetchOpportunities(token, client.ghlLocationId), status: { state: "live" } };
+    return { ...(await fetchOpportunities(token, client.ghlLocationId)), status: { state: "live" } };
   } catch (e) {
-    return { opportunities: [], status: { state: "error", message: errorText(e) } };
+    return { opportunities: [], pipelines: [], status: { state: "error", message: errorText(e) } };
   }
 }

@@ -97,6 +97,16 @@ export async function clientAction(_prev: FormState, fd: FormData): Promise<Form
     return fail(`"${currency}" isn't a currency code. Use GBP, EUR, USD and so on.`);
   }
 
+  let bookedStage: ClientConfig["bookedStage"];
+  if (str("bookedStage")) {
+    try {
+      const o = JSON.parse(str("bookedStage"));
+      if (o?.pipeline && o?.stage) bookedStage = { pipeline: String(o.pipeline), stage: String(o.stage) };
+    } catch {
+      return fail("Pick the booked stage from the list.");
+    }
+  }
+
   const client: ClientConfig = JSON.parse(
     JSON.stringify({
       slug,
@@ -106,6 +116,7 @@ export async function clientAction(_prev: FormState, fd: FormData): Promise<Form
       metaAdAccountId: str("metaAdAccountId") || undefined,
       googleAdsCustomerId: str("googleAdsCustomerId") || undefined,
       ghlLocationId: str("ghlLocationId") || undefined,
+      bookedStage,
       targets,
     }),
   );

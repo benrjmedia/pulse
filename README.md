@@ -103,7 +103,8 @@ All rules are in `src/lib/directions.ts`, in plain code. Change thresholds there
 | Weak hook | Meta link CTR under 0.8% on 5k+ impressions |
 | Losing on Ad Rank | Google losing 35%+ of searches to rank |
 | Call these leads | 3+ leads from the last 7 days with no appointment and still in the first stages |
-| No calendar bookings | GHL has no calendar appointments at all for the period (FYI; booked, show rate and cost per booking show as –) |
+| No calendar bookings | Booked is counted from calendars but GHL has no appointments at all for the period (FYI; booked, show rate and cost per booking show as –) |
+| Booked stage missing | The "counts as booked" stage was renamed or deleted in GHL (falls back to calendar appointments) |
 | Show rate | Under target with 5+ marked appointments |
 | Unmarked appointments | 30%+ of past appointments have no showed/no-show outcome |
 | Stuck deals | 3+ open deals past the first stage, created in the last 90 days, with no stage change for 14 days |
@@ -121,7 +122,9 @@ Severity sets the order: **Fix now** › **This week** › **Opportunity** › *
 - **Leads in GHL**: contacts created in the period (all sources). True CPL, cost per booking and
   ROAS only use leads credited to Meta or Google, and only for a platform whose spend we have
   (while Meta is failing, its leads are left out instead of making CPL look cheap).
-- **Booked**: the lead has a non-cancelled appointment on any calendar.
+- **Booked**: set per client in Settings › client › "Counts as booked when". Either the lead has a
+  non-cancelled appointment on any GHL calendar (the default), or one of its deals in the chosen
+  pipeline has reached the chosen stage (e.g. Booked, Site visit) or a later one, or is won.
 - **Show rate**: showed ÷ (showed + no-show), for appointments that took place in the period.
 - **Won revenue**: value of won opportunities belonging to leads created in the period. It keeps
   growing as those leads close, so it isn't compared with the previous period.

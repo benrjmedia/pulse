@@ -194,7 +194,7 @@ export function buildDirections(r: ReportBase): Direction[] {
         ? `${waiting.length} leads from the last 7 days haven't booked: call them today`
         : `${waiting.length} leads from the last 7 days are still at the first stage: call them today`,
       why: r.bookingTracked
-        ? `Booking rate is ${pct(T.bookingRate)} vs a ${pct(bookingTarget)} target. ${waiting.length} recent leads have no appointment and haven't moved past the first stage${recent}. Leads called within 5 minutes book far more often than ones called an hour later.`
+        ? `Booking rate is ${pct(T.bookingRate)} vs a ${pct(bookingTarget)} target. ${waiting.length} recent leads ${r.booking.mode === "stage" ? `haven't reached ${r.booking.stage}` : "have no appointment"} and haven't moved past the first stage${recent}. Leads called within 5 minutes book far more often than ones called an hour later.`
         : `${waiting.length} recent leads haven't moved past the first pipeline stage${recent}. Leads contacted within 5 minutes convert far more often than ones contacted an hour later.`,
       action: "Work the call list below, newest first. Then check speed to lead: is the AI agent replying instantly and pushing for the next step? Add a 3-day SMS/WhatsApp follow-up for anyone who goes quiet.",
       impact: waiting.length * target,
@@ -253,6 +253,17 @@ export function buildDirections(r: ReportBase): Direction[] {
     });
   }
 
+  if (r.booking.problem) {
+    add({
+      id: "booked-stage-missing",
+      severity: "warning",
+      area: "Tracking",
+      title: "The \"counts as booked\" stage can't be found",
+      why: r.booking.problem,
+      action: "Open Settings, edit this client and pick the stage again under \"Counts as booked when\".",
+    });
+  }
+
   if (!r.bookingTracked && T.ghlLeads >= 5) {
     add({
       id: "no-bookings-tracked",
@@ -260,7 +271,7 @@ export function buildDirections(r: ReportBase): Direction[] {
       area: "Tracking",
       title: "No calendar bookings in GHL",
       why: "This client has no appointments in GHL calendars for this period, so booked, show rate and cost per booking are shown as –.",
-      action: "If they book by phone or WhatsApp handover, that's expected. If they should be booking through a GHL calendar, check the booking link and calendar are the ones connected to this sub-account.",
+      action: "If a pipeline stage marks a booking (e.g. Booked or Site visit), open Settings, edit this client and choose it under \"Counts as booked when\".",
     });
   }
 

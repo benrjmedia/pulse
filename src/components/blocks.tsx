@@ -10,7 +10,7 @@ export function Funnel({ r }: { r: ClientReport }) {
   const steps = [
     { label: "Ads report", value: sum("platformLeads"), note: "Meta + Google leads/conversions" },
     { label: "Leads in GHL", value: sum("ghlLeads"), note: "contacts from Meta + Google" },
-    { label: "Booked", value: sum("booked"), note: "have an appointment" },
+    { label: "Booked", value: sum("booked"), note: r.booking.mode === "stage" ? `reached ${r.booking.stage}` : "have an appointment" },
     { label: "Showed", value: sum("showed"), note: "marked showed" },
     { label: "Won", value: sum("won"), note: money(paid.reduce((s, c) => s + c.revenue, 0), r.client.currency) },
   ].filter((s) => r.bookingTracked || (s.label !== "Booked" && s.label !== "Showed"));

@@ -7,7 +7,7 @@ import { loadSettings, type Settings } from "./settings";
 import { fetchGhlActivity, fetchGhlPipeline } from "./sources/ghl";
 import { fetchGoogle } from "./sources/google";
 import { fetchMeta } from "./sources/meta";
-import type { ClientConfig, ClientReport, DateRange, RangeKey, Snapshot, SourceStatus } from "./types";
+import type { ClientConfig, ClientReport, DateRange, PipelineInfo, RangeKey, Snapshot, SourceStatus } from "./types";
 
 const ok = (v: { status: SourceStatus }) => v.status.state !== "error";
 const stamp = <T extends { status: SourceStatus }>(c: Cached<T>): T => ({
@@ -20,6 +20,19 @@ const stamp = <T extends { status: SourceStatus }>(c: Cached<T>): T => ({
  * so saving anything in Settings fetches fresh data. The GHL pipeline doesn't depend on
  * the date range, so the current and previous period share one fetch.
  */
+const pipelineKey = (s: Settings, client: ClientConfig) => cacheKey("ghl-pipeline", s.updatedAt, client.slug, client.ghlLocationId);
+
+/** The client's GHL pipelines and stages, for the "counts as booked" setting. */
+export async function getPipelines(slug: string): Promise<{ pipelines: PipelineInfo[]; problem?: string }> {
+  const s = await loadSettings();
+  const client = s.clients.find((c) => c.slug === slug);
+  if (!client) return { pipelines: [] };
+  if (client.demo) return { pipelines: demoSnapshot(client, resolveRange("7d")).ghl.pipelines };
+  const res = await swr(pipelineKey(s, client), () => fetchGhlPipeline(client, s.ghlTokens[client.slug]), { ok });
+  const st = res.value.status;
+  return { pipelines: res.value.pipelines, problem: st.state === "live" ? undefined : st.message };
+}
+
 async function getSnapshot(client: ClientConfig, range: DateRange, s: Settings, force: boolean): Promise<Snapshot> {
   if (client.demo) return demoSnapshot(client, range);
   const v = s.updatedAt;
@@ -31,8 +44,7 @@ async function getSnapshot(client: ClientConfig, range: DateRange, s: Settings, 
       () => fetchGoogle(client, range, s.google), { ok, force }),
     swr(cacheKey("ghl-activity", v, client.slug, client.ghlLocationId, range.since, range.until),
       () => fetchGhlActivity(client, range, token), { ok, force }),
-    swr(cacheKey("ghl-pipeline", v, client.slug, client.ghlLocationId),
-      () => fetchGhlPipeline(client, token), { ok, force }),
+    swr(pipelineKey(s, client), () => fetchGhlPipeline(client, token), { ok, force }),
   ]);
   const a = stamp(activity);
   const p = stamp(pipeline);
@@ -44,7 +56,7 @@ async function getSnapshot(client: ClientConfig, range: DateRange, s: Settings, 
   return {
     meta: stamp(meta),
     google: stamp(google),
-    ghl: { leads: a.leads, appointments: a.appointments, opportunities: p.opportunities, status: ghlStatus },
+    ghl: { leads: a.leads, appointments: a.appointments, opportunities: p.opportunities, pipelines: p.pipelines, status: ghlStatus },
   };
 }
 

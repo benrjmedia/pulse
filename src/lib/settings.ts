@@ -180,7 +180,12 @@ export async function saveClient(
   let ghlToken = prev?.ghlToken;
   if (opts.ghlToken?.trim()) ghlToken = await encrypt(opts.ghlToken.trim());
   else if (opts.clearGhlToken) ghlToken = undefined;
-  const next: StoredClient = { ...client, ...(ghlToken ? { ghlToken } : {}) };
+  const next: StoredClient = {
+    ...client,
+    // set in config only, not in the form: keep it
+    ...(prev?.metaLeadActionTypes && !client.metaLeadActionTypes ? { metaLeadActionTypes: prev.metaLeadActionTypes } : {}),
+    ...(ghlToken ? { ghlToken } : {}),
+  };
   if (idx >= 0) list[idx] = next;
   else list.push(next);
   stored.clients = list;

@@ -36,6 +36,22 @@ export interface ClientConfig {
   targets: ClientTargets;
   /** Meta action types that count as a lead. Default: "lead" (all lead types). */
   metaLeadActionTypes?: string[];
+  /**
+   * When a lead counts as booked: once one of its deals in this pipeline reaches this
+   * stage (or a later one) or is won. Not set: a GHL calendar appointment counts.
+   */
+  bookedStage?: BookedStage;
+}
+
+export interface BookedStage {
+  pipeline: string;
+  stage: string;
+}
+
+export interface PipelineInfo {
+  name: string;
+  /** Stage names in pipeline order. */
+  stages: string[];
 }
 
 export type SourceState = "live" | "demo" | "off" | "error";
@@ -113,6 +129,7 @@ export interface AdSourceData {
 export interface GhlData {
   leads: Lead[];
   opportunities: Opportunity[];
+  pipelines: PipelineInfo[];
   appointments: Appointment[];
   status: SourceStatus;
 }
@@ -219,6 +236,8 @@ export interface ClientReport {
   pacing: { avgDailySpend: number; projectedMonth: number; monthlyBudget?: number } | null;
   /** False when GHL has no calendar appointments at all, so booking numbers mean nothing. */
   bookingTracked: boolean;
+  /** How "booked" is measured for this client. `problem` is set when the chosen stage can't be found. */
+  booking: { mode: "calendar" | "stage"; stage?: string; problem?: string };
   /** Open deals created more than OLD_DEAL_DAYS ago: pipeline clutter, not live deals. */
   oldOpenDeals: { count: number; value: number };
   /** When the oldest of the live data on this report was fetched. */

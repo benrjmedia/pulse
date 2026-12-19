@@ -2,6 +2,7 @@
 
 import { startTransition, useActionState, useEffect, useRef } from "react";
 import type { FieldStatus } from "@/lib/settings";
+import type { PipelineInfo } from "@/lib/types";
 import type { TestResult } from "@/lib/testers";
 import { clientAction, connectionAction, type FormState } from "./actions";
 
@@ -125,6 +126,7 @@ export interface ClientValues {
   metaAdAccountId: string;
   googleAdsCustomerId: string;
   ghlLocationId: string;
+  bookedStage: string;
   cpl: string;
   monthlyBudget: string;
   bookingRate: string;
@@ -171,7 +173,55 @@ function Input({
   );
 }
 
-export function ClientForm({ initial, isNew, ghl }: { initial: ClientValues; isNew: boolean; ghl: Pick<FieldStatus, "source" | "hint"> }) {
+const stageValue = (pipeline: string, stage: string) => JSON.stringify({ pipeline, stage });
+
+function BookedStageSelect({ value, pipelines, isNew, problem }: { value: string; pipelines: PipelineInfo[]; isNew: boolean; problem?: string }) {
+  const known = !value || pipelines.some((p) => p.stages.some((st) => stageValue(p.name, st) === value));
+  let current: { pipeline: string; stage: string } | null = null;
+  try {
+    current = value ? JSON.parse(value) : null;
+  } catch {}
+  const help = isNew
+    ? "Save the client with its GHL token first, then come back here to pick a stage."
+    : problem
+      ? `Couldn't load the stages from GHL: ${problem}`
+      : !pipelines.length
+        ? "No pipelines found in GHL for this client yet."
+        : "A lead counts as booked once its deal reaches this stage or a later one, or is won (a deal lost after that point still counts).";
+  return (
+    <div className="space-y-1">
+      <label htmlFor="c-bookedStage" className="text-xs font-medium">Counts as booked when</label>
+      <select id="c-bookedStage" name="bookedStage" defaultValue={value} className="input">
+        <option value="">They book a GHL calendar appointment</option>
+        {pipelines.map((p) => (
+          <optgroup key={p.name} label={p.name}>
+            {p.stages.map((st) => (
+              <option key={st} value={stageValue(p.name, st)}>Their deal reaches “{st}”</option>
+            ))}
+          </optgroup>
+        ))}
+        {!known && current && (
+          <option value={value}>Their deal reaches “{current.stage}” ({current.pipeline}, not found in GHL)</option>
+        )}
+      </select>
+      <p className="text-xs text-ink-2">{help}</p>
+    </div>
+  );
+}
+
+export function ClientForm({
+  initial,
+  isNew,
+  ghl,
+  pipelines = [],
+  pipelineProblem,
+}: {
+  initial: ClientValues;
+  isNew: boolean;
+  ghl: Pick<FieldStatus, "source" | "hint">;
+  pipelines?: PipelineInfo[];
+  pipelineProblem?: string;
+}) {
   const [state, action, pending] = useActionState<FormState, FormData>(clientAction, {});
   const v = (k: keyof ClientValues) => state.values?.[k] ?? String(initial[k] ?? "");
   const demo = state.values ? state.values.demo === "on" : initial.demo;
@@ -232,6 +282,13 @@ export function ClientForm({ initial, isNew, ghl }: { initial: ClientValues; isN
             </div>
           </div>
         </div>
+      </fieldset>
+
+      <fieldset className="card space-y-3 p-4">
+        <legend className="sr-only">Bookings</legend>
+        <h2 className="text-sm font-semibold">Bookings</h2>
+        <p className="-mt-2 text-xs text-ink-2">Booked, booking rate and cost per booking are counted this way.</p>
+        <BookedStageSelect value={v("bookedStage")} pipelines={pipelines} isNew={isNew} problem={pipelineProblem} />
       </fieldset>
 
       <fieldset className="card space-y-3 p-4">

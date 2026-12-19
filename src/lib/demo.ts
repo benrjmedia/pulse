@@ -336,6 +336,6 @@ export function demoSnapshot(client: ClientConfig, range: DateRange): Snapshot {
   return {
     meta: { campaigns: campaigns.filter((c) => c.platform === "meta"), daily: daily.filter((d) => d.platform === "meta"), status: demo },
     google: { campaigns: campaigns.filter((c) => c.platform === "google"), daily: daily.filter((d) => d.platform === "google"), status: demo },
-    ghl: { leads, opportunities, appointments, status: demo },
+    ghl: { leads, opportunities, appointments, pipelines: [{ name: "Sales Pipeline", stages: STAGES }], status: demo },
   };
 }

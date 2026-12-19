@@ -27,22 +27,56 @@ interface Analysis {
   channels: ChannelMetrics[];
   totals: Totals;
   bookingTracked: boolean;
+  booking: Booking;
 }
+
+type Booking = ClientReport["booking"];
 
 const hasData = (state: string) => state === "live" || state === "demo";
 
-function analyse(snap: Snapshot, range: DateRange, now: number): Analysis {
+/**
+ * How "booked" is measured: a pipeline stage when the client has one set and it exists
+ * in GHL, otherwise GHL calendar appointments.
+ */
+export function bookingRule(client: ClientConfig, snap: Snapshot): Booking & { stageIndex?: number } {
+  const want = client.bookedStage;
+  if (!want) return { mode: "calendar" };
+  if (!hasData(snap.ghl.status.state)) return { mode: "stage", stage: want.stage };
+  const pipeline = snap.ghl.pipelines.find((p) => norm(p.name) === norm(want.pipeline));
+  const stageIndex = pipeline ? pipeline.stages.findIndex((s) => norm(s) === norm(want.stage)) : -1;
+  if (!pipeline || stageIndex < 0) {
+    return {
+      mode: "calendar",
+      problem: `The "${want.stage}" stage${pipeline ? "" : ` in "${want.pipeline}"`} isn't in GHL any more, so booked is counted from calendar appointments.`,
+    };
+  }
+  return { mode: "stage", stage: pipeline.stages[stageIndex], stageIndex };
+}
+
+function analyse(client: ClientConfig, snap: Snapshot, range: DateRange, now: number): Analysis {
   const leads = snap.ghl.leads.filter((l) => inRange(l.createdAt, range));
-  // Booking numbers only mean something if the client books through GHL calendars.
-  const bookingTracked = !hasData(snap.ghl.status.state) || snap.ghl.appointments.length > 0;
+  const rule = bookingRule(client, snap);
 
   const booked = new Set<string>();
   const showed = new Set<string>();
   for (const a of snap.ghl.appointments) {
     if (!a.contactId || !isActiveAppt(a.status)) continue;
-    booked.add(a.contactId);
+    if (rule.mode === "calendar") booked.add(a.contactId);
     if (a.status === "showed") showed.add(a.contactId);
   }
+  if (rule.mode === "stage" && rule.stageIndex != null) {
+    // Reached the stage, or further, in that pipeline (a deal lost after the visit still counts).
+    const pipeline = norm(client.bookedStage!.pipeline);
+    for (const o of snap.ghl.opportunities) {
+      if (o.contactId && norm(o.pipeline) === pipeline && (o.stageIndex >= rule.stageIndex || o.status === "won")) {
+        booked.add(o.contactId);
+      }
+    }
+  }
+  // Booking numbers only mean something if there's a way to see bookings in GHL.
+  const bookingTracked =
+    rule.mode === "stage" || !hasData(snap.ghl.status.state) || snap.ghl.appointments.length > 0;
+
   const revenueByContact = new Map<string, number>();
   for (const o of snap.ghl.opportunities) {
     if (o.status === "won" && o.contactId) {
@@ -108,7 +142,7 @@ function analyse(snap: Snapshot, range: DateRange, now: number): Analysis {
     roas: ratio(sum(paid, "revenue"), spend),
   };
 
-  return { leads, booked, showed, revenueByContact, channels, totals, bookingTracked };
+  return { leads, booked, showed, revenueByContact, channels, totals, bookingTracked, booking: { mode: rule.mode, stage: rule.stage, problem: rule.problem } };
 }
 
 function oldest(statuses: { fetchedAt?: number }[]): number | undefined {
@@ -124,8 +158,8 @@ export function buildReport(
   prev: Snapshot,
 ): ClientReport {
   const now = Date.now();
-  const a = analyse(cur, range, now);
-  const before = analyse(prev, prevRange, now);
+  const a = analyse(client, cur, range, now);
+  const before = analyse(client, prev, prevRange, now);
 
   // ---- campaigns, matched to GHL leads by utm_campaign / campaign id or name
   const coverage: Record<"meta" | "google", number | null> = { meta: null, google: null };
@@ -245,6 +279,7 @@ export function buildReport(
     unattributedLeads: a.leads.filter((l) => l.channel === "other" && l.sourceLabel === "Unknown").length,
     pacing,
     bookingTracked: a.bookingTracked,
+    booking: a.booking,
     oldOpenDeals,
     fetchedAt: oldest([cur.meta.status, cur.google.status, cur.ghl.status, prev.meta.status, prev.google.status, prev.ghl.status]),
   };

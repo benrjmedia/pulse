@@ -86,7 +86,11 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
           label="Booked"
           value={r.bookingTracked ? num(T.booked) : "–"}
           delta={r.bookingTracked ? change(T.booked, P.booked) : null}
-          sub={r.bookingTracked ? `${pct(T.bookingRate)} of leads · ${pct(T.showRate)} show rate` : "No GHL calendar bookings"}
+          sub={
+            !r.bookingTracked ? "No GHL calendar bookings"
+            : r.booking.mode === "stage" ? `${pct(T.bookingRate)} of leads reached ${r.booking.stage}`
+            : `${pct(T.bookingRate)} of leads · ${pct(T.showRate)} show rate`
+          }
         />
         <StatTile
           label="Won revenue"
