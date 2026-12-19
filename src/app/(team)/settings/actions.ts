@@ -127,6 +127,8 @@ export async function clientAction(_prev: FormState, fd: FormData): Promise<Form
       googleAdsCustomerId: str("googleAdsCustomerId") || undefined,
       ghlLocationId: str("ghlLocationId") || undefined,
       bookedStage,
+      contactName: str("contactName") || undefined,
+      contactPhone: str("contactPhone").replace(/[^\d+]/g, "") || undefined,
       targets,
     }),
   );

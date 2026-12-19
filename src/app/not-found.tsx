@@ -1,11 +1,8 @@
-import Link from "next/link";
-
 export default function NotFound() {
   return (
-    <div className="py-16 text-center">
-      <h1 className="text-lg font-semibold">Client not found</h1>
-      <p className="mt-1 text-sm text-ink-2">Check the slug in src/config/clients.ts.</p>
-      <Link href="/" className="mt-4 inline-block text-sm underline">Back to all clients</Link>
-    </div>
+    <main className="mx-auto max-w-md flex-1 px-6 py-24 text-center">
+      <h1 className="text-lg font-semibold">This page isn&apos;t here</h1>
+      <p className="mt-1 text-sm text-ink-2">If someone sent you a link, it may have been replaced with a new one. Ask them for the latest link.</p>
+    </main>
   );
 }

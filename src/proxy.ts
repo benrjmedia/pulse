@@ -7,6 +7,11 @@ import { NextResponse, type NextRequest } from "next/server";
 export function proxy(request: NextRequest) {
   // Vercel Cron can't log in; the cron route checks CRON_SECRET itself.
   if (request.nextUrl.pathname.startsWith("/api/cron/")) return NextResponse.next();
+  // A client's lead report: its secret link is the key (see src/lib/share.ts). Reading only:
+  // a POST there could try to run one of the team's server actions, so that still needs the login.
+  if (request.nextUrl.pathname.startsWith("/r/") && (request.method === "GET" || request.method === "HEAD")) {
+    return NextResponse.next();
+  }
   const password = process.env.DASHBOARD_PASSWORD;
   if (!password) return NextResponse.next();
   const user = process.env.DASHBOARD_USER || "team";

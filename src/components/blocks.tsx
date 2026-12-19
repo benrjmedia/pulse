@@ -1,7 +1,9 @@
 import { addDays, todayLocal } from "@/lib/dates";
 import { ago, mins, money, num, pct, shortDate } from "@/lib/format";
 import type { CampaignRow, ClientReport, LeadToAction, StaleDeal } from "@/lib/types";
+import { leadWork } from "@/lib/bump";
 import { CHANNEL_LABEL, ChannelDot, SeverityIcon } from "./ui";
+import { Meter, ReplyBars, within5Tone } from "./viz";
 
 // ---------- funnel: what the paid channels actually produced ----------
 
@@ -243,81 +245,70 @@ export function CampaignTable({ r }: { r: ClientReport }) {
   );
 }
 
-// ---------- speed to lead: how fast new leads get a first reply ----------
+// ---------- lead handling: is the client working their leads? ----------
 
-type Tone = "good" | "warning" | "critical";
-const TONE_TEXT: Record<Tone, string> = { good: "text-good-text", warning: "text-ink", critical: "text-bad-text" };
-
-function SpeedStat({ label, value, tone, note }: { label: string; value: string; tone?: Tone; note: string }) {
+function Figure({ label, value, tone, children }: { label: string; value: string; tone?: "good" | "warning" | "critical"; children?: React.ReactNode }) {
   return (
-    <div className="rounded-md border border-line px-3 py-2">
-      <div className="flex items-center gap-1.5 text-xs text-ink-2">
-        {tone && <SeverityIcon severity={tone} size={12} />}
-        {label}
+    <div className="flex min-w-0 flex-col gap-1">
+      <div className="text-xs text-ink-2">{label}</div>
+      <div className={`inline-flex items-center gap-1.5 text-3xl font-semibold tracking-tight ${tone === "critical" ? "text-bad-text" : ""}`}>
+        {tone && <SeverityIcon severity={tone} size={16} />}
+        {value}
       </div>
-      <div className={`tabular mt-0.5 text-xl font-semibold ${tone ? TONE_TEXT[tone] : ""}`}>{value}</div>
-      <div className="text-xs text-ink-2">{note}</div>
+      {children}
     </div>
   );
 }
 
-export function SpeedToLeadPanel({ r }: { r: ClientReport }) {
+export function LeadHandling({ r }: { r: ClientReport }) {
   const sp = r.speed;
   const st = r.speedStatus;
+  const w = leadWork(r);
   if (!sp) {
     const text =
       st.state === "error" ? `Couldn't read GHL conversations: ${st.message ?? "unknown error"}`
       : st.state === "off" ? (st.message ?? "Connect GHL to measure how fast leads get a reply.")
-      : r.range.until < addDays(todayLocal(), -1) ? "Speed to lead covers the last 7 days. Pick a date range that includes this week to see it."
+      : r.range.until < addDays(todayLocal(), -1) ? "Reply times cover the last 7 days. Pick a date range that includes this week to see them."
       : "No leads in the last 7 days to measure yet.";
-    return <p className="px-4 py-3 text-sm text-ink-2">{text}</p>;
+    return (
+      <div className="space-y-3 px-4 py-4">
+        <Figure label="Leads waiting for a call" value={num(w.waiting)} tone={w.waiting ? "warning" : "good"} />
+        <p className="text-xs text-ink-2">{text}</p>
+      </div>
+    );
   }
   const median = sp.medianMins;
-  const within = sp.within5 ?? 0;
-  const noReplyShare = sp.noReply / sp.leads;
   return (
-    <div className="px-4 py-3">
-      <div className="grid grid-cols-2 gap-2">
-        <SpeedStat
-          label="First reply (median)"
-          value={median == null ? "–" : mins(median)}
-          tone={median == null ? undefined : median <= 5 ? "good" : median <= 30 ? "warning" : "critical"}
-          note={`${sp.replied} of ${sp.leads} leads replied to`}
-        />
-        <SpeedStat
-          label="Within 5 minutes"
-          value={pct(sp.within5)}
-          tone={within >= 0.8 ? "good" : within >= 0.5 ? "warning" : "critical"}
-          note="Aim for 80%+"
-        />
-        <SpeedStat
-          label="No reply at all"
-          value={num(sp.noReply)}
-          tone={sp.noReply === 0 ? "good" : sp.noReply >= 3 || noReplyShare >= 0.2 ? "critical" : "warning"}
-          note={sp.noReply ? "Marked in the call list" : "Every lead got a reply"}
-        />
-        <SpeedStat
-          label="Called or messaged by the team"
-          value={pct(sp.teamTouched)}
-          note="Not just the AI or a workflow"
-        />
+    <div className="space-y-4 px-4 py-4">
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <Figure label="Waiting for a call" value={num(w.waiting)} tone={w.waiting === 0 ? "good" : undefined} />
+        <Figure label="No reply at all" value={num(sp.noReply)} tone={sp.noReply === 0 ? "good" : sp.noReply >= 3 || sp.noReply / sp.leads >= 0.2 ? "critical" : "warning"} />
+        <Figure label="Answered in 5 min" value={pct(sp.within5)} tone={within5Tone(sp.within5) === "neutral" ? undefined : (within5Tone(sp.within5) as "good" | "warning" | "critical")}>
+          <Meter value={sp.within5} tone={within5Tone(sp.within5)} mark={0.8} label="Share of leads answered within 5 minutes, aim 80%" height={6} />
+        </Figure>
+        <Figure label="Median first reply" value={median == null ? "–" : mins(median)} />
       </div>
-      <p className="mt-2 text-xs text-ink-2">
-        Leads since {shortDate(sp.since)} that are at least 15 minutes old.
-        A reply is an SMS, WhatsApp, call or DM from GHL. Emails don&apos;t count, so auto-confirmations can&apos;t hide a slow reply.
-      </p>
-      {sp.outbound.length > 0 && (
-        <p className="mt-1 text-xs text-ink-2">
-          Outbound in GHL since {shortDate(sp.since)}: counted{" "}
-          {sp.outbound.filter((o) => o.counted).map((o) => `${messageTypeName(o.type)} ${num(o.count)}`).join(" · ") || "none"}
-          {sp.outbound.some((o) => !o.counted) && (
-            <>
-              ; not counted {sp.outbound.filter((o) => !o.counted).map((o) => `${messageTypeName(o.type)} ${num(o.count)}`).join(" · ")}
-            </>
-          )}
-          .
+      <div>
+        <div className="mb-2 text-xs text-ink-2">{num(sp.leads)} leads since {shortDate(sp.since)}, by how long the first reply took</div>
+        <ReplyBars speed={sp} />
+      </div>
+      <details className="text-xs text-ink-2">
+        <summary className="cursor-pointer hover:text-ink">How this is measured</summary>
+        <p className="mt-1.5">
+          Leads at least 15 minutes old. A reply is an SMS, WhatsApp, call or DM from GHL. Emails don&apos;t count, so
+          auto-confirmations can&apos;t hide a slow reply. {pct(sp.teamTouched)} got a call or message from a person, not just the AI or a workflow.
         </p>
-      )}
+        {sp.outbound.length > 0 && (
+          <p className="mt-1">
+            Outbound in GHL since {shortDate(sp.since)}: counted{" "}
+            {sp.outbound.filter((o) => o.counted).map((o) => `${messageTypeName(o.type)} ${num(o.count)}`).join(" · ") || "none"}
+            {sp.outbound.some((o) => !o.counted) && (
+              <>; not counted {sp.outbound.filter((o) => !o.counted).map((o) => `${messageTypeName(o.type)} ${num(o.count)}`).join(" · ")}</>
+            )}
+            .
+          </p>
+        )}
+      </details>
     </div>
   );
 }

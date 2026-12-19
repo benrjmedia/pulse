@@ -41,6 +41,12 @@ export interface ClientConfig {
    * stage (or a later one) or is won. Not set: a GHL calendar appointment counts.
    */
   bookedStage?: BookedStage;
+  /** Who at the client works the leads: used for the "bump" message. */
+  contactName?: string;
+  /** Their WhatsApp number, with country code, to open the bump message straight in WhatsApp. */
+  contactPhone?: string;
+  /** Bumped to replace the client's lead report link with a new one (the old one stops working). */
+  shareVersion?: number;
 }
 
 export interface BookedStage {
@@ -181,7 +187,11 @@ export interface SpeedToLead {
   teamTouched: number | null;
   /** Outbound messages in GHL over the same window, by type: shows what was and wasn't counted. */
   outbound: { type: string; count: number; counted: boolean }[];
+  /** Leads by how long the first reply took, fastest first; "none" = no reply yet. */
+  buckets: { key: ReplyBucket; label: string; count: number }[];
 }
+
+export type ReplyBucket = "5m" | "1h" | "24h" | "later" | "none";
 
 export interface ChannelMetrics {
   channel: Channel;

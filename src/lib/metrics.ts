@@ -200,6 +200,13 @@ function speedToLead(leads: Lead[], replies: RepliesData | undefined, now: numbe
     within5: ratio(mins.filter((m) => m <= 5).length, judged.length),
     teamTouched: ratio(judged.filter((l) => replies.byContact[l.id]?.team).length, judged.length),
     outbound: replies.outbound ?? [],
+    buckets: [
+      { key: "5m", label: "Under 5 min", count: mins.filter((m) => m <= 5).length },
+      { key: "1h", label: "5 – 60 min", count: mins.filter((m) => m > 5 && m <= 60).length },
+      { key: "24h", label: "1 – 24 hours", count: mins.filter((m) => m > 60 && m <= 1440).length },
+      { key: "later", label: "Over a day", count: mins.filter((m) => m > 1440).length },
+      { key: "none", label: "No reply", count: judged.length - mins.length },
+    ],
   };
 }
 

@@ -137,6 +137,8 @@ export interface ClientValues {
   googleAdsCustomerId: string;
   ghlLocationId: string;
   bookedStage: string;
+  contactName: string;
+  contactPhone: string;
   cpl: string;
   monthlyBudget: string;
   bookingRate: string;
@@ -291,6 +293,16 @@ export function ClientForm({
               )}
             </div>
           </div>
+        </div>
+      </fieldset>
+
+      <fieldset className="card space-y-3 p-4">
+        <legend className="sr-only">Who works the leads</legend>
+        <h2 className="text-sm font-semibold">Who works the leads</h2>
+        <p className="-mt-2 text-xs text-ink-2">For the &ldquo;Bump client&rdquo; message on the client&apos;s page.</p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Input name="contactName" label="Name" value={v("contactName")} placeholder="Sarah" />
+          <Input name="contactPhone" label="WhatsApp number" value={v("contactPhone")} placeholder="+353 87 123 4567" help="With the country code, so the message opens straight in their chat." />
         </div>
       </fieldset>
 

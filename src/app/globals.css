@@ -22,6 +22,11 @@
   --critical: #dc3c3d;
   --good-text: #006c10;
   --bad-text: #c2302f;
+  /* Reply speed: one blue ramp, darkest = fastest (validated as an ordinal ramp). */
+  --r5m: #0f4a96;
+  --r1h: #2370cd;
+  --r24h: #519ced;
+  --rlater: #84b9f3;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -41,6 +46,10 @@
     --total-track: #2c2c2c;
     --good-text: #53c556;
     --bad-text: #eb6263;
+    --r5m: #9dc8f7;
+    --r1h: #6aabf1;
+    --r24h: #338ced;
+    --rlater: #1757ac;
   }
 }
 

@@ -10,6 +10,10 @@ about it.
 - **Directions**: a ranked to-do list per client and across all clients ("Pause X", "Scale Y by
   25%", "Call these 14 leads", "Fix show rate"), each with the numbers behind it and the exact action.
 - **Call list** of recent unbooked leads and **stuck deals** list, straight from GHL.
+- **Lead handling**: for every client, how many leads are waiting for a call, how many got no
+  reply at all, and how fast the rest heard back, over the last 7 days.
+- **Bump client**: a ready-to-send WhatsApp nudge, plus a private link to the client's own lead
+  report (no login) listing every lead still waiting on them, with Call and WhatsApp buttons.
 - **Team to-dos**: mark a direction Done or Snooze it, and assign it to someone.
 - **Morning digest**: weekday-morning summary of every client's fix-now items, to Slack and/or
   WhatsApp or email (through a GHL, Make.com or Zapier webhook).
@@ -144,6 +148,25 @@ Hidden items sit under "N done or snoozed" at the bottom of each list, with **Un
 out of the fix-now count and the digest. State is kept in Redis (`pulse:todos`), or
 `data/todos.json` without it.
 
+## Lead handling and bumping clients
+
+"Who's working their leads?" on the overview ranks clients by leads left with no reply. Each
+client's page has the same numbers (always the last 7 days, whatever range is picked) and a
+**Bump** panel:
+
+- **The message** is written from the numbers: how many leads came in, how many got no reply,
+  the share answered within 5 minutes, and stuck deals. Edit it if you like, then **Send on
+  WhatsApp** or **Copy message**.
+- **Who it goes to**: set the client's contact name and WhatsApp number in Settings › the client ›
+  *Who works the leads*. With a number, the message opens straight in their chat; a local number
+  (starting 0) gets +44 for GBP clients and +353 for EUR clients.
+- **The client's lead report** is at `/r/<link>`: no login, no Pulse menu, built for a phone.
+  It shows their waiting leads (no reply first) with **Call** and **WhatsApp** buttons, how fast
+  leads heard back, and deals that have gone quiet. It only shows that client's last 7 days.
+- **The link** is signed with `APP_SECRET`, so it can't be guessed, and search engines are told to
+  skip it. Anyone with the link can see those leads, so only send it to the client. **New link**
+  replaces it and the old one stops working straight away.
+
 ## Morning digest
 
 On weekdays at 07:00 UTC (7am UK winter time, 8am summer) Vercel Cron calls `/api/cron/digest`
@@ -255,7 +278,10 @@ src/lib/directions.ts     the rules that write the directions
 src/lib/cache.ts          shared cache so pages load fast
 src/lib/todos.ts          Done / Snooze / Assign on directions
 src/lib/digest.ts         the morning digest (Slack, webhook)
+src/lib/bump.ts           the bump message and WhatsApp links
+src/lib/share.ts          signed links to each client's lead report
 src/lib/summary.ts        Claude's weekly summary: prompt, call, storage
-src/app/                  pages (overview, client, settings, digest preview, cron route)
-src/components/           tiles, tables, funnel, chart
+src/app/(team)/           the team's pages, behind the login (overview, client, settings, digest)
+src/app/r/[token]/        a client's own lead report, reached by its link only
+src/components/           tiles, tables, funnel, charts (viz.tsx, Sparkline.tsx, TrendChart.tsx)
 ```

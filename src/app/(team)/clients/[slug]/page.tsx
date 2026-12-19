@@ -2,13 +2,17 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { CampaignTable, ChannelTable, Funnel, LeadsTable, Pacing, SpeedToLeadPanel, StaleTable } from "@/components/blocks";
+import { CampaignTable, ChannelTable, Funnel, LeadHandling, LeadsTable, Pacing, StaleTable } from "@/components/blocks";
+import { BumpPanel } from "@/components/BumpPanel";
+import { CplMeter } from "@/components/viz";
+import { bumpMessage, leadWork, waNumber } from "@/lib/bump";
+import { reportUrl } from "@/lib/share";
 import TrendChart from "@/components/TrendChart";
 import { getTodos } from "@/lib/todos";
 import { loadSettings } from "@/lib/settings";
 import { getSummaries } from "@/lib/summary";
 import { WeeklySummaryCard } from "@/components/WeeklySummaryCard";
-import { DirectionList, HealthChip, RangeTabs, RefreshLink, Section, Skeleton, SourceBadges, StatTile } from "@/components/ui";
+import { DirectionList, HealthChip, RangeTabs, RefreshLink, Section, SeverityIcon, Skeleton, SourceBadges, StatTile } from "@/components/ui";
 import { getClientReport } from "@/lib/data";
 import { parseRangeKey, prettyDate, todayLocal } from "@/lib/dates";
 import { change, money, num, pct } from "@/lib/format";
@@ -40,6 +44,12 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
   const today = todayLocal();
   const days = r.daily.filter((d) => d.date < today);
   const dates = days.map((d) => d.date);
+  // Signed with APP_SECRET; without it there's no link, but the rest of the page still works.
+  const link = await reportUrl(r.client).catch(() => null);
+  // Lead handling is always the last 7 days, like the client's own report, whatever range is picked.
+  const week = key === "7d" ? r : ((await getClientReport(slug, "7d", sp.fresh === "1")) ?? r);
+  const work = leadWork(week);
+  const contact = r.client.contactName?.trim().split(/\s+/)[0];
 
   return (
     <div className="space-y-5" data-range={key} data-range-content="">
@@ -71,12 +81,14 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
           value={money(T.spend, c)}
           delta={change(T.spend, P.spend)}
           upIsGood={null}
+          trend={{ values: days.map((d) => d.metaSpend + d.googleSpend), dates, format: "money", currency: c, label: "Daily ad spend" }}
           sub={`Meta ${r.sources.meta.state === "error" ? "failing" : money(meta.spend, c)} · Google ${r.sources.google.state === "error" ? "failing" : money(google.spend, c)}`}
         />
         <StatTile
           label="Leads in GHL"
           value={num(T.ghlLeads)}
           delta={change(T.ghlLeads, P.ghlLeads)}
+          trend={{ values: days.map((d) => d.metaLeads + d.googleLeads + d.otherLeads), dates, format: "count", label: "Daily leads in GHL" }}
           sub={`The ads report ${num(T.platformLeads)}`}
         />
         <StatTile
@@ -84,8 +96,15 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
           value={money(T.cpl, c)}
           delta={change(T.cpl, P.cpl)}
           upIsGood={false}
-          sub={`Target ${money(r.client.targets.cpl, c)}`}
-        />
+          sub={
+            <span className="inline-flex items-center gap-1">
+              {T.cpl != null && <SeverityIcon severity={T.cpl <= r.client.targets.cpl ? "good" : T.cpl <= r.client.targets.cpl * 1.25 ? "warning" : "critical"} size={12} />}
+              Target {money(r.client.targets.cpl, c)}
+            </span>
+          }
+        >
+          <div className="mt-2"><CplMeter cpl={T.cpl} target={r.client.targets.cpl} /></div>
+        </StatTile>
         <StatTile
           label="Booked"
           value={r.bookingTracked ? num(T.booked) : "–"}
@@ -103,15 +122,38 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
         />
       </div>
 
+      <div className="grid scroll-mt-6 grid-cols-1 gap-5 lg:grid-cols-12" id="bump">
+        <Section className="lg:col-span-7" title={`Is ${r.client.name} working their leads?`} sub="Last 7 days, from GHL conversations and the pipeline">
+          <LeadHandling r={week} />
+        </Section>
+        <Section
+          className="lg:col-span-5"
+          title={`Bump ${contact ?? r.client.name}`}
+          sub={work.waiting ? `Send them their ${num(work.waiting)} waiting leads, with tap-to-call` : "Nothing waiting: send a well done"}
+        >
+          {link ? (
+            <BumpPanel
+              slug={slug}
+              message={bumpMessage(week, link)}
+              link={link}
+              phone={waNumber(r.client.contactPhone, c)}
+              hasContact={!!contact}
+            />
+          ) : (
+            <p className="px-4 py-3 text-sm text-ink-2">Set APP_SECRET in the environment to make the client&apos;s lead report link.</p>
+          )}
+        </Section>
+      </div>
+
       <WeeklySummaryCard slug={slug} summary={summaries[slug]} hasKey={!!settings.ai.apiKey} now={Date.now()} />
 
-      <div className="grid gap-5 lg:grid-cols-12">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         <Section
           className="lg:col-span-7"
           title="Directions"
           sub={r.directions.length === 1 ? "1 thing to look at" : `${r.directions.length} things to look at, most important first`}
         >
-          <DirectionList directions={r.directions} todos={await getTodos()} />
+          <DirectionList directions={r.directions} todos={await getTodos()} openFirst />
         </Section>
         <div className="space-y-5 lg:col-span-5">
           <Section title="Where leads drop off" sub="Paid leads only, from ad click to won job">
@@ -120,13 +162,10 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
           <Section title="Budget pacing" sub="Projected month spend at the current daily rate">
             <Pacing r={r} />
           </Section>
-          <Section title="Speed to lead" sub="Last 7 days, from GHL conversations">
-            <SpeedToLeadPanel r={r} />
-          </Section>
         </div>
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <TrendChart
           title="Daily ad spend"
           sub="Meta and Google, complete days"
@@ -161,12 +200,12 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
         <CampaignTable r={r} />
       </Section>
 
-      <div className="grid gap-5 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <Section
           title="Call list"
-          sub={`Leads from the last 7 days that ${r.booking.mode === "stage" ? `haven't reached ${r.booking.stage}` : "have no appointment"}. ${r.speed ? "No reply first, then newest." : "Newest first."}`}
+          sub={`Leads from the last 7 days that ${week.booking.mode === "stage" ? `haven't reached ${week.booking.stage}` : "have no appointment"}. ${week.speed ? "No reply first, then newest." : "Newest first."}`}
         >
-          <LeadsTable leads={r.leadsToAction} />
+          <LeadsTable leads={week.leadsToAction} />
         </Section>
         <Section title="Stuck deals" sub={r.booking.mode === "stage" && r.booking.stage ? `Deals at "${r.booking.stage}" or later that haven't changed stage in 14+ days, biggest first` : "Open deals that haven't changed stage in 14+ days, biggest first"}>
           <StaleTable deals={r.staleDeals} currency={c} />

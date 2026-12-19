@@ -2,6 +2,7 @@ import { DirectionActions, HiddenNote } from "./DirectionActions";
 import { keysOf, knownOwners, todoFor, type Todos } from "@/lib/todo-shared";
 import Link from "next/link";
 import { pct } from "@/lib/format";
+import { Sparkline } from "./Sparkline";
 import type { Channel, ClientReport, Direction, RangeKey, Severity, SourceStatus } from "@/lib/types";
 
 // ---------- icons (shape carries meaning too, never colour alone) ----------
@@ -116,12 +117,22 @@ export function SourceBadges({ sources }: { sources: ClientReport["sources"] }) 
 
 // ---------- stat tile ----------
 
+export interface Trend {
+  values: number[];
+  dates: string[];
+  format: "money" | "count";
+  currency?: string;
+  label: string;
+}
+
 export function StatTile({
   label,
   value,
   sub,
   delta,
   upIsGood = true,
+  trend,
+  children,
 }: {
   label: string;
   value: string;
@@ -129,6 +140,10 @@ export function StatTile({
   delta?: number | null;
   /** true: up is good, false: down is good, null: neither (just show the change). */
   upIsGood?: boolean | null;
+  /** Daily values for a sparkline under the number. */
+  trend?: Trend;
+  /** A meter or other figure under the number. */
+  children?: React.ReactNode;
 }) {
   let deltaEl: React.ReactNode = null;
   if (delta != null && Number.isFinite(delta)) {
@@ -139,15 +154,19 @@ export function StatTile({
         className={`text-xs font-medium ${good == null ? "text-ink-2" : good ? "text-good-text" : "text-bad-text"}`}
       >
         {flat ? "No change" : `${delta > 0 ? "▲" : "▼"} ${pct(Math.abs(delta))}`}
-        <span className="font-normal text-ink-2"> vs previous</span>
+        <span className="sr-only"> vs previous period</span>
       </span>
     );
   }
   return (
     <div className="card flex flex-col gap-1 p-4">
       <div className="text-xs text-ink-2">{label}</div>
-      <div className="text-2xl font-semibold tracking-tight">{value}</div>
-      {deltaEl}
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <span className="text-2xl font-semibold tracking-tight">{value}</span>
+        {deltaEl}
+      </div>
+      {trend && <Sparkline {...trend} />}
+      {children}
       {sub && <div className="text-xs text-ink-2">{sub}</div>}
     </div>
   );
@@ -175,7 +194,7 @@ export function Section({
   className?: string;
 }) {
   return (
-    <section className={`card overflow-hidden ${className}`}>
+    <section className={`card relative overflow-hidden ${className}`}>
       <div className="flex items-start justify-between gap-4 border-b border-line px-4 py-3">
         <div>
           <h2 className="text-sm font-semibold">{title}</h2>
@@ -193,49 +212,72 @@ export function DirectionItem({
   showClient = false,
   footer,
   compact = false,
+  open = false,
 }: {
   d: Direction;
   showClient?: boolean;
   footer?: React.ReactNode;
   /** Title only: for done / snoozed items. */
   compact?: boolean;
+  /** Start with the why and what-to-do showing. */
+  open?: boolean;
 }) {
-  return (
-    <li className="flex gap-3 border-b border-line px-4 py-3.5 last:border-b-0">
-      <div className="pt-0.5">
-        <SeverityIcon severity={d.severity} />
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-2">
-          <span className="font-medium text-ink">{SEVERITY_LABEL[d.severity]}</span>
+  const meta = (
+    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-ink-2">
+      <span className="font-medium text-ink">{SEVERITY_LABEL[d.severity]}</span>
+      <span aria-hidden="true">·</span>
+      <span>{d.area}</span>
+      {showClient && (
+        <>
           <span aria-hidden="true">·</span>
-          <span>{d.area}</span>
-          {showClient && (
-            <>
-              <span aria-hidden="true">·</span>
-              {(d.clients ?? [{ slug: d.clientSlug, name: d.clientName }]).map((c, i) => (
-                <span key={c.slug}>
-                  {i > 0 && ", "}
-                  <Link href={`/clients/${c.slug}`} className="font-medium text-ink underline-offset-2 hover:underline">
-                    {c.name}
-                  </Link>
-                </span>
-              ))}
-            </>
-          )}
+          <span>
+            {(d.clients ?? [{ slug: d.clientSlug, name: d.clientName }]).map((c, i) => (
+              <span key={c.slug}>
+                {i > 0 && ", "}
+                <Link href={`/clients/${c.slug}`} className="font-medium text-ink underline-offset-2 hover:underline">
+                  {c.name}
+                </Link>
+              </span>
+            ))}
+          </span>
+        </>
+      )}
+    </div>
+  );
+  if (compact) {
+    return (
+      <li className="flex gap-3 border-b border-line px-4 py-3 last:border-b-0">
+        <div className="pt-0.5"><SeverityIcon severity={d.severity} /></div>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm leading-snug text-ink-2">{d.title}</p>
+          {meta}
+          {footer}
         </div>
-        <p className={`text-sm leading-snug ${compact ? "text-ink-2" : "font-semibold"}`}>{d.title}</p>
-        {!compact && (
-          <>
-            <p className="mt-1 text-[13px] leading-relaxed text-ink-2">{d.why}</p>
-            <p className="mt-2 rounded-md bg-hover px-3 py-2 text-[13px] leading-relaxed">
-              <span className="font-semibold">Do this: </span>
-              {d.action}
-            </p>
-          </>
-        )}
-        {footer}
-      </div>
+      </li>
+    );
+  }
+  return (
+    <li className="border-b border-line last:border-b-0">
+      <details className="group" open={open}>
+        <summary className="flex cursor-pointer list-none gap-3 px-4 py-3 hover:bg-hover [&::-webkit-details-marker]:hidden">
+          <div className="pt-0.5"><SeverityIcon severity={d.severity} /></div>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold leading-snug">{d.title}</p>
+            {meta}
+          </div>
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" className="mt-0.5 shrink-0 text-ink-2 transition-transform group-open:rotate-180">
+            <path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </summary>
+        <div className="pb-3.5 pl-11 pr-4">
+          <p className="text-[13px] leading-relaxed text-ink-2">{d.why}</p>
+          <p className="mt-2 rounded-md bg-hover px-3 py-2 text-[13px] leading-relaxed">
+            <span className="font-semibold">Do this: </span>
+            {d.action}
+          </p>
+          {footer}
+        </div>
+      </details>
     </li>
   );
 }
@@ -246,10 +288,13 @@ export function DirectionList({
   empty = "Nothing needs doing. Nice.",
   todos,
   limit,
+  openFirst = false,
 }: {
   directions: Direction[];
   showClient?: boolean;
   empty?: string;
+  /** Show the first item's why and what-to-do without a tap. */
+  openFirst?: boolean;
   /** Team to-dos: adds Done / Snooze / Assign and tucks away what's been dealt with. */
   todos?: Todos;
   limit?: number;
@@ -263,10 +308,11 @@ export function DirectionList({
     <>
       {open.length ? (
         <ul>
-          {open.map(({ d, t }) => (
+          {open.map(({ d, t }, i) => (
             <DirectionItem
               key={`${d.clientSlug}-${d.id}`}
               d={d}
+              open={openFirst && i === 0}
               showClient={showClient}
               footer={todos && <DirectionActions keys={keysOf(d)} owner={t?.owner} owners={owners} />}
             />

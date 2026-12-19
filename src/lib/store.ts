@@ -120,6 +120,11 @@ async function encryptionKey(): Promise<Buffer> {
   return cachedKey;
 }
 
+/** A key for signing links, kept apart from the encryption key. */
+export async function signingKey(): Promise<Buffer> {
+  return createHash("sha256").update("pulse-link-signing|").update(await encryptionKey()).digest();
+}
+
 export async function encrypt(plain: string): Promise<string> {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", await encryptionKey(), iv);

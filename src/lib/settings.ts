@@ -211,10 +211,22 @@ export async function saveClient(
     ...client,
     // set in config only, not in the form: keep it
     ...(prev?.metaLeadActionTypes && !client.metaLeadActionTypes ? { metaLeadActionTypes: prev.metaLeadActionTypes } : {}),
+    ...(prev?.shareVersion && !client.shareVersion ? { shareVersion: prev.shareVersion } : {}),
     ...(ghlToken ? { ghlToken } : {}),
   };
   if (idx >= 0) list[idx] = next;
   else list.push(next);
+  stored.clients = list;
+  await save(stored);
+}
+
+/** Replaces a client's lead report link: the old link stops working. */
+export async function newShareVersion(slug: string): Promise<void> {
+  const stored = await readStored();
+  const list: StoredClient[] = [...(stored.clients ?? defaultClients.map((c) => ({ ...c })))];
+  const c = list.find((x) => x.slug === slug);
+  if (!c) throw new Error("Client not found.");
+  c.shareVersion = (c.shareVersion ?? 1) + 1;
   stored.clients = list;
   await save(stored);
 }
