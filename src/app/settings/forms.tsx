@@ -33,12 +33,13 @@ function Status({ f }: { f: Pick<FieldStatus, "source" | "hint"> }) {
   );
 }
 
-function Result({ ok, message }: { ok?: boolean; message: string }) {
+function Result({ ok, optional, message }: { ok?: boolean; optional?: boolean; message: string }) {
+  const tone = ok ? "var(--good)" : optional ? "var(--warning)" : "var(--critical)";
   return (
     <p className="flex items-start gap-2 text-[13px]" role="status">
-      <span aria-hidden="true" className="mt-1.5 inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: ok ? "var(--good)" : "var(--critical)" }} />
+      <span aria-hidden="true" className="mt-1.5 inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: tone }} />
       <span>
-        <span className="font-medium">{ok ? "OK: " : "Problem: "}</span>
+        <span className="font-medium">{ok ? "OK: " : optional ? "Optional: " : "Problem: "}</span>
         {message}
       </span>
     </p>
@@ -50,7 +51,7 @@ function Results({ results }: { results: TestResult[] }) {
     <ul className="space-y-1.5">
       {results.map((r) => (
         <li key={r.label}>
-          <Result ok={r.ok} message={`${r.label}: ${r.message}`} />
+          <Result ok={r.ok} optional={r.optional} message={`${r.label}: ${r.message}`} />
         </li>
       ))}
     </ul>

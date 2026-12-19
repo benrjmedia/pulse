@@ -1,4 +1,5 @@
-import { ago, money, num, pct } from "@/lib/format";
+import { addDays, todayLocal } from "@/lib/dates";
+import { ago, mins, money, num, pct, shortDate } from "@/lib/format";
 import type { ClientReport, LeadToAction, StaleDeal } from "@/lib/types";
 import { CHANNEL_LABEL, ChannelDot, SeverityIcon } from "./ui";
 
@@ -217,7 +218,75 @@ export function CampaignTable({ r }: { r: ClientReport }) {
   );
 }
 
+// ---------- speed to lead: how fast new leads get a first reply ----------
+
+type Tone = "good" | "warning" | "critical";
+const TONE_TEXT: Record<Tone, string> = { good: "text-good-text", warning: "text-ink", critical: "text-bad-text" };
+
+function SpeedStat({ label, value, tone, note }: { label: string; value: string; tone?: Tone; note: string }) {
+  return (
+    <div className="rounded-md border border-line px-3 py-2">
+      <div className="flex items-center gap-1.5 text-xs text-ink-2">
+        {tone && <SeverityIcon severity={tone} size={12} />}
+        {label}
+      </div>
+      <div className={`tabular mt-0.5 text-xl font-semibold ${tone ? TONE_TEXT[tone] : ""}`}>{value}</div>
+      <div className="text-xs text-ink-2">{note}</div>
+    </div>
+  );
+}
+
+export function SpeedToLeadPanel({ r }: { r: ClientReport }) {
+  const sp = r.speed;
+  const st = r.speedStatus;
+  if (!sp) {
+    const text =
+      st.state === "error" ? `Couldn't read GHL conversations: ${st.message ?? "unknown error"}`
+      : st.state === "off" ? (st.message ?? "Connect GHL to measure how fast leads get a reply.")
+      : r.range.until < addDays(todayLocal(), -1) ? "Speed to lead covers the last 7 days. Pick a date range that includes this week to see it."
+      : "No leads in the last 7 days to measure yet.";
+    return <p className="px-4 py-3 text-sm text-ink-2">{text}</p>;
+  }
+  const median = sp.medianMins;
+  const within = sp.within5 ?? 0;
+  const noReplyShare = sp.noReply / sp.leads;
+  return (
+    <div className="px-4 py-3">
+      <div className="grid grid-cols-2 gap-2">
+        <SpeedStat
+          label="First reply (median)"
+          value={median == null ? "–" : mins(median)}
+          tone={median == null ? undefined : median <= 5 ? "good" : median <= 30 ? "warning" : "critical"}
+          note={`${sp.replied} of ${sp.leads} leads replied to`}
+        />
+        <SpeedStat
+          label="Within 5 minutes"
+          value={pct(sp.within5)}
+          tone={within >= 0.8 ? "good" : within >= 0.5 ? "warning" : "critical"}
+          note="Aim for 80%+"
+        />
+        <SpeedStat
+          label="No reply at all"
+          value={num(sp.noReply)}
+          tone={sp.noReply === 0 ? "good" : sp.noReply >= 3 || noReplyShare >= 0.2 ? "critical" : "warning"}
+          note={sp.noReply ? "Marked in the call list" : "Every lead got a reply"}
+        />
+        <SpeedStat
+          label="Called or messaged by the team"
+          value={pct(sp.teamTouched)}
+          note="Not just the AI or a workflow"
+        />
+      </div>
+      <p className="mt-2 text-xs text-ink-2">
+        Leads since {shortDate(sp.since)} that are at least 15 minutes old.
+        A reply is an SMS, WhatsApp, call or DM from GHL. Emails don&apos;t count, so auto-confirmations can&apos;t hide a slow reply.
+      </p>
+    </div>
+  );
+}
+
 export function LeadsTable({ leads }: { leads: LeadToAction[] }) {
+  const showReply = leads.some((l) => l.firstReplyMins !== undefined);
   if (!leads.length) return <p className="px-4 py-6 text-sm text-ink-2">Every recent lead has a booking or has moved on. 👏</p>;
   return (
     <div className="max-h-[420px] overflow-auto">
@@ -228,6 +297,7 @@ export function LeadsTable({ leads }: { leads: LeadToAction[] }) {
             <th>Phone</th>
             <th>Source</th>
             <th>Came in</th>
+            {showReply && <th>First reply</th>}
             <th>Stage</th>
           </tr>
         </thead>
@@ -251,6 +321,17 @@ export function LeadsTable({ leads }: { leads: LeadToAction[] }) {
                 </span>
               </td>
               <td className={`whitespace-nowrap ${l.ageHours > 48 ? "text-bad-text" : ""}`}>{ago(l.ageHours)}</td>
+              {showReply && (
+                <td className="whitespace-nowrap">
+                  {l.firstReplyMins === null ? (
+                    <span className="font-medium text-bad-text">No reply</span>
+                  ) : l.firstReplyMins === undefined ? (
+                    <span className="text-ink-2">–</span>
+                  ) : (
+                    <span className={l.firstReplyMins > 5 ? "text-bad-text" : ""}>{mins(l.firstReplyMins)}</span>
+                  )}
+                </td>
+              )}
               <td className="text-ink-2">{l.stage ?? "No opportunity"}</td>
             </tr>
           ))}

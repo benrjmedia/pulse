@@ -3,7 +3,7 @@
  * the team can see why a direction appeared. Tune thresholds here.
  */
 import { daysInMonth, todayLocal } from "./dates";
-import { change, money, num, pct, ratio } from "./format";
+import { change, mins, money, num, pct, ratio, shortDate } from "./format";
 import type { ClientReport, Direction, Severity } from "./types";
 
 type ReportBase = Omit<ClientReport, "directions" | "health">;
@@ -199,6 +199,34 @@ export function buildDirections(r: ReportBase): Direction[] {
       action: "Work the call list below, newest first. Then check speed to lead: is the AI agent replying instantly and pushing for the next step? Add a 3-day SMS/WhatsApp follow-up for anyone who goes quiet.",
       impact: waiting.length * target,
     });
+  }
+
+  // ---- sales: measured reply times (GHL conversations)
+  const sp = r.speed;
+  if (sp && sp.leads >= 5) {
+    if (sp.noReply >= 2) {
+      const share = sp.noReply / sp.leads;
+      add({
+        id: "no-reply",
+        severity: sp.noReply >= 3 || share >= 0.2 ? "critical" : "warning",
+        area: "Sales",
+        title: `${sp.noReply} of ${sp.leads} recent leads never got a reply`,
+        why: `No SMS, WhatsApp, call or DM from GHL since they came in: ${pct(share)} of leads since ${shortDate(sp.since)}. Paid leads that nobody answers are pure waste.`,
+        action: "Call the leads marked \"No reply\" in the list below today. Then check why they were missed: is the AI agent or the new-lead workflow switched on for every form and channel, and is the WhatsApp/SMS number connected?",
+        impact: sp.noReply * target * (30 / 7),
+      });
+    }
+    if (sp.medianMins != null && sp.medianMins > 5) {
+      add({
+        id: "slow-reply",
+        severity: sp.medianMins > 30 ? "critical" : "warning",
+        area: "Sales",
+        title: `First reply takes ${mins(sp.medianMins)} (median)`,
+        why: `${sp.within5 ? `Only ${pct(sp.within5)} of` : "None of the"} leads since ${shortDate(sp.since)} got a reply within 5 minutes. Leads answered in the first 5 minutes book far more often than ones answered an hour later.`,
+        action: "Make the first reply instant: an AI agent or a workflow that texts or WhatsApps every new lead the moment they come in, then a call from the team within the hour.",
+        impact: sp.leads * (1 - (sp.within5 ?? 0)) * target * 0.2 * (30 / 7),
+      });
+    }
   }
 
   // ---- sales: show rate and appointment hygiene

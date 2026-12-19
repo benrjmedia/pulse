@@ -2,7 +2,7 @@
 import "server-only";
 import { errorText } from "./format";
 import type { GoogleCreds, MetaCreds } from "./settings";
-import { ghl } from "./sources/ghl";
+import { ghl, isScopeError, testGhlMessages } from "./sources/ghl";
 import { accessToken, gaql, GOOGLE_ADS_VERSION, googleError, googleHeaders, googleReady } from "./sources/google";
 import { graphGet, graphList, metaAccount } from "./sources/meta";
 import type { ClientConfig } from "./types";
@@ -11,6 +11,8 @@ export interface TestResult {
   label: string;
   ok: boolean;
   message: string;
+  /** Not working, but optional: shown as a heads-up rather than a problem. */
+  optional?: boolean;
 }
 
 /** Point at the usual cause when Google refuses for lack of API access. */
@@ -100,6 +102,22 @@ export async function testClient(
         }
       })(),
     );
+    if (ghlToken) {
+      out.push(
+        (async () => {
+          const label = "GHL speed to lead";
+          try {
+            await testGhlMessages(ghlToken, client.ghlLocationId!);
+            return { label, ok: true, message: "Can read conversations, so reply times will be measured." };
+          } catch (e) {
+            if (isScopeError(e)) {
+              return { label, ok: false, optional: true, message: "Add the conversations/message.readonly scope to this token (GHL › Settings › Private Integrations › Edit) to measure reply times." };
+            }
+            return { label, ok: false, message: errorText(e) };
+          }
+        })(),
+      );
+    }
   }
 
   if (!out.length) return [{ label: "Client", ok: false, message: "Add at least one account ID to test." }];

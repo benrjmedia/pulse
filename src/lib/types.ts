@@ -138,6 +138,33 @@ export interface Snapshot {
   meta: AdSourceData;
   google: AdSourceData;
   ghl: GhlData;
+  /** First replies to recent leads, from GHL conversations (current period only). */
+  replies?: RepliesData;
+}
+
+/** ISO times of the first outbound reply, and of the first call or message from a team member. */
+export interface FirstReply {
+  first?: string;
+  team?: string;
+}
+
+export interface RepliesData {
+  /** Messages are read from this time on; leads created before it aren't judged. */
+  since: string;
+  byContact: Record<string, FirstReply>;
+  status: SourceStatus;
+}
+
+export interface SpeedToLead {
+  since: string;
+  /** Leads judged: created since `since` and at least 15 minutes old. */
+  leads: number;
+  replied: number;
+  noReply: number;
+  medianMins: number | null;
+  within5: number | null;
+  /** Share of leads that got a call or a message from a team member. */
+  teamTouched: number | null;
 }
 
 export interface ChannelMetrics {
@@ -194,6 +221,8 @@ export interface DailyRow {
 export interface LeadToAction extends Lead {
   ageHours: number;
   stage?: string;
+  /** Minutes to the first reply; null = no reply yet; undefined = not known. */
+  firstReplyMins?: number | null;
 }
 
 export interface StaleDeal extends Opportunity {
@@ -242,6 +271,9 @@ export interface ClientReport {
   oldOpenDeals: { count: number; value: number };
   /** When the oldest of the live data on this report was fetched. */
   fetchedAt?: number;
+  /** Speed to lead over the last 7 days; null when it can't be measured. */
+  speed: SpeedToLead | null;
+  speedStatus: SourceStatus;
   directions: Direction[];
   health: "on_track" | "attention" | "at_risk";
 }

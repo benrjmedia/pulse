@@ -3,7 +3,7 @@ import { buildDirections } from "./directions";
 import { ratio } from "./format";
 import type {
   CampaignRow, Channel, ChannelMetrics, ClientConfig, ClientReport, DailyRow, DateRange, Lead, LeadToAction,
-  Opportunity, Snapshot, StaleDeal, Totals,
+  Opportunity, RepliesData, Snapshot, SpeedToLead, StaleDeal, Totals,
 } from "./types";
 
 const HOUR = 3_600_000;
@@ -150,6 +150,45 @@ function oldest(statuses: { fetchedAt?: number }[]): number | undefined {
   return t.length ? Math.min(...t) : undefined;
 }
 
+const SETTLE_MINUTES = 15; // a lead younger than this hasn't had a fair chance of a reply yet
+
+function median(xs: number[]): number | null {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+
+/** Minutes from lead to first reply; null if none yet; undefined if outside the measured window. */
+function replyMinutes(l: Lead, replies: RepliesData | undefined): number | null | undefined {
+  if (!replies || !hasData(replies.status.state)) return undefined;
+  const created = Date.parse(l.createdAt);
+  if (created < Date.parse(replies.since)) return undefined;
+  const first = replies.byContact[l.id]?.first;
+  return first ? Math.max(0, (Date.parse(first) - created) / 60_000) : null;
+}
+
+function speedToLead(leads: Lead[], replies: RepliesData | undefined, now: number, range: DateRange): SpeedToLead | null {
+  if (!replies || !hasData(replies.status.state)) return null;
+  // Only leads inside both the measured message window and the selected date range.
+  const since = Math.max(Date.parse(replies.since), Date.parse(`${range.since}T00:00:00Z`));
+  const judged = leads.filter((l) => {
+    const t = Date.parse(l.createdAt);
+    return t >= since && now - t >= SETTLE_MINUTES * 60_000;
+  });
+  if (!judged.length) return null;
+  const mins = judged.map((l) => replyMinutes(l, replies)).filter((m): m is number => m != null);
+  return {
+    since: new Date(since).toISOString(),
+    leads: judged.length,
+    replied: mins.length,
+    noReply: judged.length - mins.length,
+    medianMins: median(mins),
+    within5: ratio(mins.filter((m) => m <= 5).length, judged.length),
+    teamTouched: ratio(judged.filter((l) => replies.byContact[l.id]?.team).length, judged.length),
+  };
+}
+
 export function buildReport(
   client: ClientConfig,
   range: DateRange,
@@ -226,9 +265,15 @@ export function buildReport(
     .filter((l) => !a.booked.has(l.id))
     .map((l) => ({ l, o: oppByContact.get(l.id) }))
     .filter(({ o }) => !o || (o.status === "open" && o.stageIndex <= 1))
-    .map(({ l, o }) => ({ ...l, ageHours: (now - Date.parse(l.createdAt)) / HOUR, stage: o?.stage }))
+    .map(({ l, o }) => ({
+      ...l,
+      ageHours: (now - Date.parse(l.createdAt)) / HOUR,
+      stage: o?.stage,
+      firstReplyMins: replyMinutes(l, cur.replies),
+    }))
     .filter((l) => l.ageHours >= 1 && l.ageHours <= CALL_WINDOW_HOURS)
-    .sort((x, y) => x.ageHours - y.ageHours);
+    // nobody has replied at all: those go first, then newest first
+    .sort((x, y) => Number(x.firstReplyMins !== null) - Number(y.firstReplyMins !== null) || x.ageHours - y.ageHours);
 
   // ---- live deals that have stalled: past the first stage (someone engaged), created in
   // the last OLD_DEAL_DAYS, and no stage change for STALE_DAYS. A value alone doesn't make
@@ -282,6 +327,8 @@ export function buildReport(
     booking: a.booking,
     oldOpenDeals,
     fetchedAt: oldest([cur.meta.status, cur.google.status, cur.ghl.status, prev.meta.status, prev.google.status, prev.ghl.status]),
+    speed: speedToLead(a.leads, cur.replies, now, range),
+    speedStatus: cur.replies?.status ?? { state: "off" as const },
   };
   const directions = buildDirections(base);
   const critical = directions.filter((d) => d.severity === "critical").length;

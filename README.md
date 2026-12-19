@@ -76,8 +76,10 @@ In each sub-account: **Settings › Private Integrations › Create**, with thes
 - `opportunities.readonly`
 - `calendars.readonly`
 - `calendars/events.readonly`
+- `conversations/message.readonly` (optional: needed for speed to lead)
 
-Paste it into the client's GHL token field in Settings.
+Paste it into the client's GHL token field in Settings. **Test connections** shows whether the
+token can read conversations.
 
 ### 5. Make attribution work
 
@@ -106,6 +108,8 @@ All rules are in `src/lib/directions.ts`, in plain code. Change thresholds there
 | Weak hook | Meta link CTR under 0.8% on 5k+ impressions |
 | Losing on Ad Rank | Google losing 35%+ of searches to rank |
 | Call these leads | 3+ leads from the last 7 days with no appointment and still in the first stages |
+| Leads with no reply | 2+ leads in the last 7 days (out of 5+) got no SMS, WhatsApp, call or DM at all (critical at 3+ or 20%+) |
+| Slow first reply | Median time to first reply over 5 minutes, with 5+ leads (critical over 30 minutes) |
 | No calendar bookings | Booked is counted from calendars but GHL has no appointments at all for the period (FYI; booked, show rate and cost per booking show as –) |
 | Booked stage missing | The "counts as booked" stage was renamed or deleted in GHL (falls back to calendar appointments) |
 | Show rate | Under target with 5+ marked appointments |
@@ -157,6 +161,11 @@ Links in the message use `APP_URL`, or the Vercel production address when that i
 - **Booked**: set per client in Settings › client › "Counts as booked when". Either the lead has a
   non-cancelled appointment on any GHL calendar (the default), or one of its deals in the chosen
   pipeline has reached the chosen stage (e.g. Booked, Site visit) or a later one, or is won.
+- **Speed to lead**: for leads from the last 7 days (and inside the chosen date range) that are
+  at least 15 minutes old, the time from the contact being created to the first outbound SMS,
+  WhatsApp, call or DM in GHL conversations. Emails don't count, so an instant auto-confirmation
+  can't hide a slow reply. "Team" means a call or a message sent by a user from the GHL app, not a
+  workflow, campaign or the API. Needs the `conversations/message.readonly` scope.
 - **Show rate**: showed ÷ (showed + no-show), for appointments that took place in the period.
 - **Won revenue**: value of won opportunities belonging to leads created in the period. It keeps
   growing as those leads close, so it isn't compared with the previous period.

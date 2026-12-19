@@ -5,7 +5,8 @@
  */
 import { addDays, daysBetween, eachDay, localDate, todayLocal } from "./dates";
 import type {
-  AdCampaign, Appointment, Channel, ClientConfig, DailyAdPoint, DateRange, Lead, Opportunity, Platform, Snapshot,
+  AdCampaign, Appointment, Channel, ClientConfig, DailyAdPoint, DateRange, FirstReply, Lead, Opportunity, Platform,
+  RepliesData, Snapshot,
 } from "./types";
 
 interface DemoCampaign {
@@ -254,6 +255,29 @@ export function isDemoClient(slug: string): boolean {
   return slug in PROFILES;
 }
 
+/** First replies for the last 7 days: mostly instant (an AI agent), some slow, a few missed. */
+function demoReplies(slug: string, leads: Lead[], nowMs: number, status: { state: "demo"; message: string }): RepliesData {
+  const since = nowMs - 7 * 86_400_000;
+  const slowness = slug === "northside-plumbing" ? 0.35 : slug === "apex-roofing" ? 0.2 : 0.08;
+  const byContact: Record<string, FirstReply> = {};
+  for (const l of leads) {
+    const created = Date.parse(l.createdAt);
+    if (created < since) continue;
+    const r = rng(l.id + "|reply");
+    const roll = r();
+    const mins = roll < slowness * 0.3 ? null : roll < slowness ? 20 + r() * 300 : 0.3 + r() * 3;
+    const firstAt = mins == null ? null : created + mins * 60_000;
+    if (firstAt == null || firstAt > nowMs) continue;
+    const teamMins = r() < 0.6 ? mins! + 10 + r() * 240 : null;
+    const teamAt = teamMins == null ? null : created + teamMins * 60_000;
+    byContact[l.id] = {
+      first: new Date(firstAt).toISOString(),
+      team: teamAt != null && teamAt <= nowMs ? new Date(teamAt).toISOString() : undefined,
+    };
+  }
+  return { since: new Date(since).toISOString(), byContact, status };
+}
+
 export function demoSnapshot(client: ClientConfig, range: DateRange): Snapshot {
   const p = PROFILES[client.slug] ?? PROFILES["northside-plumbing"];
   const now = new Date();
@@ -337,5 +361,6 @@ export function demoSnapshot(client: ClientConfig, range: DateRange): Snapshot {
     meta: { campaigns: campaigns.filter((c) => c.platform === "meta"), daily: daily.filter((d) => d.platform === "meta"), status: demo },
     google: { campaigns: campaigns.filter((c) => c.platform === "google"), daily: daily.filter((d) => d.platform === "google"), status: demo },
     ghl: { leads, opportunities, appointments, pipelines: [{ name: "Sales Pipeline", stages: STAGES }], status: demo },
+    replies: demoReplies(client.slug, leads, nowMs, demo),
   };
 }

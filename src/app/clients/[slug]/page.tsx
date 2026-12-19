@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { CampaignTable, ChannelTable, Funnel, LeadsTable, Pacing, StaleTable } from "@/components/blocks";
+import { CampaignTable, ChannelTable, Funnel, LeadsTable, Pacing, SpeedToLeadPanel, StaleTable } from "@/components/blocks";
 import TrendChart from "@/components/TrendChart";
 import { getTodos } from "@/lib/todos";
 import { DirectionList, HealthChip, RangeTabs, RefreshLink, Section, Skeleton, SourceBadges, StatTile } from "@/components/ui";
@@ -115,6 +115,9 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
           <Section title="Budget pacing" sub="Projected month spend at the current daily rate">
             <Pacing r={r} />
           </Section>
+          <Section title="Speed to lead" sub="Last 7 days, from GHL conversations">
+            <SpeedToLeadPanel r={r} />
+          </Section>
         </div>
       </div>
 
@@ -154,7 +157,10 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
       </Section>
 
       <div className="grid gap-5 lg:grid-cols-2">
-        <Section title="Call list" sub="Leads from the last 7 days with no appointment, newest first">
+        <Section
+          title="Call list"
+          sub={`Leads from the last 7 days that ${r.booking.mode === "stage" ? `haven't reached ${r.booking.stage}` : "have no appointment"}. ${r.speed ? "No reply first, then newest." : "Newest first."}`}
+        >
           <LeadsTable leads={r.leadsToAction} />
         </Section>
         <Section title="Stuck deals" sub="Open deals that haven't changed stage in 14+ days, biggest first">

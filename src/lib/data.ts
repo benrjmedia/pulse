@@ -4,7 +4,7 @@ import { previousRange, resolveRange } from "./dates";
 import { demoSnapshot } from "./demo";
 import { buildReport } from "./metrics";
 import { loadSettings, type Settings } from "./settings";
-import { fetchGhlActivity, fetchGhlPipeline } from "./sources/ghl";
+import { fetchGhlActivity, fetchGhlPipeline, fetchGhlReplies } from "./sources/ghl";
 import { fetchGoogle } from "./sources/google";
 import { fetchMeta } from "./sources/meta";
 import type { ClientConfig, ClientReport, DateRange, PipelineInfo, RangeKey, Snapshot, SourceStatus } from "./types";
@@ -66,7 +66,14 @@ export async function getClientReport(slug: string, key: RangeKey, fresh = false
   if (!client) return null;
   const range = resolveRange(key);
   const prev = previousRange(range);
-  const [cur, before] = await Promise.all([getSnapshot(client, range, s, fresh), getSnapshot(client, prev, s, fresh)]);
+  const [cur, before, replies] = await Promise.all([
+    getSnapshot(client, range, s, fresh),
+    getSnapshot(client, prev, s, fresh),
+    // Speed to lead: a rolling 7-day window, the same for every date range.
+    client.demo ? undefined : swr(cacheKey("ghl-replies", s.updatedAt, client.slug, client.ghlLocationId),
+      () => fetchGhlReplies(client, s.ghlTokens[client.slug]), { ok: (v) => v.status.state !== "error", force: fresh }),
+  ]);
+  if (replies) cur.replies = stamp(replies);
   return buildReport(client, range, prev, cur, before);
 }
 

@@ -42,6 +42,19 @@ export function change(cur: number | null, prev: number | null): number | null {
   return (cur - prev) / Math.abs(prev);
 }
 
+/** "12 Dec" */
+export function shortDate(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: process.env.APP_TIMEZONE || "Europe/London" });
+}
+
+/** Minutes as "4 min", "2.5 h" or "3 days". */
+export function mins(v: number): string {
+  if (v < 1) return "under 1 min";
+  if (v < 90) return `${Math.round(v)} min`;
+  if (v < 48 * 60) return `${Math.round((v / 60) * 10) / 10} h`;
+  return `${Math.round(v / 1440)} days`;
+}
+
 export function ago(hours: number): string {
   if (hours < 1) return "just now";
   if (hours < 48) return `${Math.round(hours)}h ago`;

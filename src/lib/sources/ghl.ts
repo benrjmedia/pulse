@@ -1,6 +1,8 @@
 import { errorText } from "../format";
 import { addDays } from "../dates";
-import type { Appointment, Channel, ClientConfig, DateRange, GhlData, Lead, OppStatus, Opportunity, PipelineInfo } from "../types";
+import type {
+  Appointment, Channel, ClientConfig, DateRange, FirstReply, GhlData, Lead, OppStatus, Opportunity, PipelineInfo, RepliesData,
+} from "../types";
 
 const BASE = "https://services.leadconnectorhq.com";
 
@@ -41,7 +43,7 @@ export async function ghl(
     }
     if (!res.ok) {
       const msg = Array.isArray(json.message) ? json.message.join(", ") : json.message;
-      throw new Error(`GHL ${path}: ${res.status} ${msg ?? ""}`.trim());
+      throw Object.assign(new Error(`GHL ${path}: ${res.status} ${msg ?? ""}`.trim()), { status: res.status });
     }
     return json;
   }
@@ -255,5 +257,93 @@ export async function fetchGhlPipeline(client: ClientConfig, token: string | und
     return { ...(await fetchOpportunities(token, client.ghlLocationId)), status: { state: "live" } };
   } catch (e) {
     return { opportunities: [], pipelines: [], status: { state: "error", message: errorText(e) } };
+  }
+}
+
+// ---------- first replies (speed to lead) ----------
+
+export const REPLY_WINDOW_DAYS = 7;
+const MAX_MESSAGE_PAGES = 30; // 500 messages a page
+const CALL_TYPES = new Set(["TYPE_CALL", "TYPE_CUSTOM_CALL", "TYPE_PHONE"]);
+// Conversation messages a lead sees. Email doesn't count: an instant auto-confirmation email would
+// hide a slow human reply. Activity notes, comments and form submissions don't count either.
+const REPLY_TYPES = new Set([
+  ...CALL_TYPES, "TYPE_SMS", "TYPE_WHATSAPP", "TYPE_RCS", "TYPE_CUSTOM_SMS", "TYPE_CUSTOM_PROVIDER_SMS", "TYPE_GROUP_SMS",
+  "TYPE_FACEBOOK", "TYPE_FB_MESSENGER", "TYPE_INSTAGRAM", "TYPE_WEBCHAT", "TYPE_LIVE_CHAT", "TYPE_GMB", "TYPE_TIKTOK",
+]);
+const FAILED = new Set(["failed", "undelivered"]);
+
+export const isScopeError = (e: unknown) => {
+  const status = (e as { status?: number }).status;
+  return (status === 401 || status === 403) && /scope|not authori[sz]ed/i.test((e as Error).message);
+};
+
+/** Cheap check that the token can read conversation messages. */
+export async function testGhlMessages(token: string, locationId: string): Promise<void> {
+  await ghl(token, "/conversations/messages/export", { query: { locationId, limit: 10 }, version: "2021-04-15" });
+}
+
+/**
+ * Reads every message in the sub-account since `since` (newest first) and keeps, per contact,
+ * the first outbound reply and the first call or team-member message.
+ */
+export async function fetchGhlReplies(client: ClientConfig, token: string | undefined, now = Date.now()): Promise<RepliesData> {
+  let since = new Date(now - REPLY_WINDOW_DAYS * 86_400_000).toISOString();
+  if (!client.ghlLocationId || !token) return { since, byContact: {}, status: { state: "off", message: "Connect GHL for this client to measure how fast leads get a reply." } };
+  const base = { locationId: client.ghlLocationId, limit: 500, sortBy: "createdAt", sortOrder: "desc" };
+  const byContact: Record<string, FirstReply> = {};
+  const note = (m: any, at: string) => {
+    if (m.direction !== "outbound" || !m.contactId || !REPLY_TYPES.has(m.messageType)) return;
+    const call = CALL_TYPES.has(m.messageType);
+    if (!call && FAILED.has(m.status)) return;
+    const r = (byContact[m.contactId] ??= {});
+    if (!r.first || at < r.first) r.first = at;
+    const team = call || m.source === "app" || (!m.source && m.userId);
+    if (team && (!r.team || at < r.team)) r.team = at;
+  };
+  const isoOf = (v: unknown) => {
+    const t = typeof v === "number" ? v : Date.parse(String(v));
+    return Number.isFinite(t) ? new Date(t).toISOString() : undefined;
+  };
+  try {
+    let cursor: string | undefined;
+    let oldest = new Date(now).toISOString();
+    // GHL doesn't document the date format; if it rejects ours, page back from the newest instead.
+    let dates: Record<string, string> | undefined = { startDate: since, endDate: new Date(now).toISOString() };
+    for (let page = 0; page < MAX_MESSAGE_PAGES; page++) {
+      let json: any;
+      try {
+        json = await ghl(token, "/conversations/messages/export", { query: { ...base, ...dates, cursor }, version: "2021-04-15" });
+      } catch (e) {
+        const status = (e as { status?: number }).status;
+        if (page > 0 || !dates || (status !== 400 && status !== 422)) throw e;
+        dates = undefined;
+        json = await ghl(token, "/conversations/messages/export", { query: base, version: "2021-04-15" });
+      }
+      const batch: any[] = json.messages ?? [];
+      let last: string | undefined;
+      for (const m of batch) {
+        const at = isoOf(m.dateAdded);
+        if (!at) continue;
+        last = at;
+        if (at < since) continue;
+        note(m, at);
+        if (at < oldest) oldest = at;
+      }
+      cursor = json.nextCursor || undefined;
+      const reachedStart = last !== undefined && last < since;
+      if (!cursor || !batch.length || reachedStart) break;
+      // Ran out of pages before reaching the start: only judge leads we have the full history for.
+      if (page === MAX_MESSAGE_PAGES - 1) since = oldest;
+    }
+    return { since, byContact, status: { state: "live" } };
+  } catch (e) {
+    if (isScopeError(e)) {
+      return {
+        since, byContact: {},
+        status: { state: "off", message: "Give this sub-account's GHL token the conversations/message.readonly scope to measure speed to lead." },
+      };
+    }
+    return { since, byContact: {}, status: { state: "error", message: errorText(e) } };
   }
 }
