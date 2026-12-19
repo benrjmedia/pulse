@@ -1,5 +1,6 @@
-import { runDigest } from "@/lib/digest";
+import { isSummaryDay, runDigest } from "@/lib/digest";
 import { loadSettings } from "@/lib/settings";
+import { writeAllSummaries } from "@/lib/summary";
 
 // Fetching every client fresh can take a while on a cold start.
 export const maxDuration = 300;
@@ -15,11 +16,14 @@ export async function GET(request: Request) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
   const s = await loadSettings();
+  // Mondays (or ?weekly=1): Claude writes each client's weekly summary first.
+  const weekly = isSummaryDay() || new URL(request.url).searchParams.get("weekly") === "1";
   if (!s.digest.slackWebhookUrl && !s.digest.webhookUrl) {
-    return Response.json({ skipped: "No Slack or webhook URL saved in Settings › Morning digest." });
+    const summaries = weekly ? await writeAllSummaries(true) : [];
+    return Response.json({ skipped: "No Slack or webhook URL saved in Settings › Morning digest.", summaries });
   }
   // Fresh data: this also warms the cache for the team's first look of the day.
-  const { digest, results } = await runDigest(s.digest, { fresh: true });
+  const { digest, results, summaries } = await runDigest(s.digest, { fresh: true, weekly });
   const failed = results.filter((r) => !r.ok);
-  return Response.json({ sent: results, fixNow: digest.fixNow }, { status: failed.length ? 502 : 200 });
+  return Response.json({ sent: results, fixNow: digest.fixNow, summaries }, { status: failed.length ? 502 : 200 });
 }

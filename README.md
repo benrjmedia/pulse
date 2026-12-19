@@ -140,7 +140,8 @@ out of the fix-now count and the digest. State is kept in Redis (`pulse:todos`),
 
 On weekdays at 07:00 UTC (7am UK winter time, 8am summer) Vercel Cron calls `/api/cron/digest`
 (see `vercel.json`). Hobby plans run it some time in that hour. It fetches fresh data (which also
-warms the cache for the day) and sends each client's fix-now items, with the first step of each.
+warms the cache for the day) and sends each client's fix-now items, with the first step of each. On Mondays it also writes each
+client's weekly summary first and adds the headlines (see Weekly summary below).
 
 1. Add `CRON_SECRET` (any long random string) to the Vercel project and redeploy. Vercel sends it
    with each cron call; without it the route refuses to run.
@@ -152,6 +153,32 @@ warms the cache for the day) and sends each client's fix-now items, with the fir
    button.
 
 Links in the message use `APP_URL`, or the Vercel production address when that isn't set.
+
+## Weekly summary (Claude)
+
+Claude reads one client's last 7 complete days (to yesterday) and writes a one-line headline,
+2–4 bullets on what changed against the week before, and 2–3 things to do this week. It sits at
+the top of each client page.
+
+1. Get an API key: sign in at platform.claude.com, add billing, then **API keys › Create key**.
+2. Paste it into **Settings › Weekly summary**, **Save**, then **Test connection** (this only checks
+   the key; it costs nothing).
+3. On a client page click **Write summary**. It takes 10–40 seconds. **Rewrite** makes a new one.
+4. Every Monday the digest cron writes a fresh summary for every client first, then puts each
+   headline and its first action in the digest. The digest Preview has a "Monday" tab to see it.
+   On Mondays summaries are written even if no digest URL is set yet.
+
+Details:
+
+- Model: `claude-opus-5-5` at medium effort, with structured output so the answer always has the
+  same three parts. Server-side fallback is on (`fallbacks: "default"`): if Claude declines for a
+  policy reason, the API retries on Anthropic's recommended fallback model in the same call.
+- What's sent: the same totals, channels, top 12 campaigns, pacing, speed to lead, pipeline counts
+  and directions the page shows. No lead names, phone numbers or emails.
+- Cost: a few cents per summary. The Monday run is one call per client.
+- Stored in Redis (`pulse:summaries`, one field per client) or `data/summaries.json`. Only the
+  latest summary per client is kept. A summary older than 8 days is marked "out of date".
+- The prompt is in `src/lib/summary.ts` (`SYSTEM`). Change the tone or rules there.
 
 ## Definitions
 
@@ -205,6 +232,10 @@ src/lib/sources/          meta.ts, google.ts, ghl.ts: API calls, normalised
 src/lib/demo.ts           sample data for the demo clients
 src/lib/metrics.ts        joins ads ↔ GHL, builds every number on the page
 src/lib/directions.ts     the rules that write the directions
-src/app/                  pages (overview, client, settings)
+src/lib/cache.ts          shared cache so pages load fast
+src/lib/todos.ts          Done / Snooze / Assign on directions
+src/lib/digest.ts         the morning digest (Slack, webhook)
+src/lib/summary.ts        Claude's weekly summary: prompt, call, storage
+src/app/                  pages (overview, client, settings, digest preview, cron route)
 src/components/           tiles, tables, funnel, chart
 ```

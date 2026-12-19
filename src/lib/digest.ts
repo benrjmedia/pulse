@@ -11,7 +11,8 @@ import type { DigestCreds } from "./settings";
 import { todoFor, type Todos } from "./todo-shared";
 import { getTodos } from "./todos";
 import { TIMEZONE } from "./dates";
-import type { ClientReport, Direction, RangeKey } from "./types";
+import { readSummaries, writeAllSummaries } from "./summary";
+import type { ClientReport, Direction, RangeKey, WeeklySummary } from "./types";
 
 export const DIGEST_RANGE: RangeKey = "30d";
 const MAX_PER_CLIENT = 3;
@@ -26,6 +27,8 @@ export interface DigestClient {
   /** Platforms whose connection is failing for this client (listed under Connections). */
   broken: string[];
   more: number;
+  /** Monday only: Claude's headline for the week and the first thing to do. */
+  summary?: { headline: string; firstAction?: string };
 }
 
 export interface Digest {
@@ -44,7 +47,7 @@ export function appUrl(): string | undefined {
 
 const HEALTH_ORDER = { at_risk: 0, attention: 1, on_track: 2 } as const;
 
-export function buildDigest(reports: ClientReport[], todos: Todos = {}): Digest {
+export function buildDigest(reports: ClientReport[], todos: Todos = {}, summaries: Record<string, WeeklySummary> = {}): Digest {
   // Leave out what the team has marked done or snoozed; name whoever's on the rest.
   const all = mergeConnectionErrors(reports.flatMap((r) => r.directions))
     .map((d) => ({ d, t: todoFor(todos, d) }))
@@ -62,9 +65,11 @@ export function buildDigest(reports: ClientReport[], todos: Todos = {}): Digest 
       const broken = (["meta", "google", "ghl"] as const)
         .filter((k) => r.sources[k].state === "error")
         .map((k) => ({ meta: "Meta", google: "Google Ads", ghl: "GHL" })[k]);
+      const ws = summaries[r.client.slug];
       return {
         slug: r.client.slug, name: r.client.name, health: r.health, fixNow: shown, next, broken,
         more: mine.length - shown.length - (next ? 1 : 0),
+        ...(ws ? { summary: { headline: ws.headline, firstAction: ws.actions[0] } } : {}),
       };
     })
     .sort((a, b) => HEALTH_ORDER[a.health] - HEALTH_ORDER[b.health] || b.fixNow.length - a.fixNow.length);
@@ -107,6 +112,10 @@ export function digestText(d: Digest, style: Style): string {
     const icon = c.health === "at_risk" ? "🔴" : c.health === "attention" ? "🟠" : "✅";
     const label = c.health === "at_risk" ? "at risk" : c.health === "attention" ? "needs attention" : "on track";
     lines.push("", `${icon} *${link(`/clients/${c.slug}`, c.name)}* · ${label}`);
+    if (c.summary) {
+      lines.push(`📝 ${esc(c.summary.headline)}`);
+      if (c.summary.firstAction) lines.push(`   ↳ ${esc(c.summary.firstAction)}`);
+    }
     if (c.broken.length) lines.push(`• ${c.broken.join(" and ")} data missing: see Connections above`);
     for (const f of c.fixNow) {
       lines.push(`• ${esc(f.title)}`);
@@ -155,7 +164,9 @@ export async function sendDigest(d: Digest, creds: DigestCreds): Promise<SendRes
         date: d.date,
         fixNow: d.fixNow,
         url: d.url,
-        clients: d.clients.map((c) => ({ name: c.name, health: c.health, fixNow: c.fixNow.map((f) => f.title), url: d.url && `${d.url}/clients/${c.slug}` })),
+        clients: d.clients.map((c) => ({
+          name: c.name, health: c.health, fixNow: c.fixNow.map((f) => f.title), summary: c.summary, url: d.url && `${d.url}/clients/${c.slug}`,
+        })),
       });
       out.push({ label: "Webhook", ok: true, message: "Sent." });
     } catch (e) {
@@ -165,9 +176,36 @@ export async function sendDigest(d: Digest, creds: DigestCreds): Promise<SendRes
   return out;
 }
 
-/** Build from fresh data and send. Used by the cron and by "Send test". */
-export async function runDigest(creds: DigestCreds, opts: { fresh?: boolean } = {}): Promise<{ digest: Digest; results: SendResult[] }> {
-  const reports = await getAllReports(DIGEST_RANGE, opts.fresh ?? true);
-  const digest = buildDigest(reports, await getTodos());
-  return { digest, results: await sendDigest(digest, creds) };
+export interface SummaryResult {
+  slug: string;
+  name: string;
+  ok: boolean;
+  message?: string;
+}
+
+/** True on Mondays in the app's timezone: the digest then carries the weekly summaries. */
+export function isSummaryDay(now = new Date()): boolean {
+  return new Intl.DateTimeFormat("en-GB", { weekday: "short", timeZone: TIMEZONE }).format(now) === "Mon";
+}
+
+/**
+ * Build from fresh data and send. Used by the cron and by "Send test".
+ * With `weekly`, Claude first writes a new summary for every client and the headlines go in.
+ */
+export async function runDigest(
+  creds: DigestCreds,
+  opts: { fresh?: boolean; weekly?: boolean } = {},
+): Promise<{ digest: Digest; results: SendResult[]; summaries: SummaryResult[] }> {
+  const fresh = opts.fresh ?? true;
+  let summaries: SummaryResult[] = [];
+  let included: Record<string, WeeklySummary> = {};
+  if (opts.weekly) {
+    summaries = await writeAllSummaries(fresh);
+    const all = await readSummaries();
+    // Only this run's summaries: a client whose summary failed doesn't get last week's.
+    for (const r of summaries) if (r.ok && all[r.slug]) included[r.slug] = all[r.slug];
+  }
+  const reports = await getAllReports(DIGEST_RANGE, fresh);
+  const digest = buildDigest(reports, await getTodos(), included);
+  return { digest, results: await sendDigest(digest, creds), summaries };
 }

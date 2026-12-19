@@ -4,8 +4,9 @@ import { refresh, revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { runDigest } from "@/lib/digest";
 import {
-  deleteClient, DIGEST_FIELDS, GOOGLE_FIELDS, loadSettings, META_FIELDS, saveClient, saveSection, slugify, type Section,
+  deleteClient, FIELDS, loadSettings, saveClient, saveSection, SECTIONS, slugify, type Section,
 } from "@/lib/settings";
+import { testClaude } from "@/lib/summary";
 import { testClient, testGoogle, testMeta, type TestResult } from "@/lib/testers";
 import type { ClientConfig } from "@/lib/types";
 
@@ -28,8 +29,8 @@ function blocked(): string | null {
 
 export async function connectionAction(_prev: FormState, fd: FormData): Promise<FormState> {
   const raw = fd.get("section");
-  const section: Section = raw === "google" || raw === "digest" ? raw : "meta";
-  const fields = { meta: META_FIELDS, google: GOOGLE_FIELDS, digest: DIGEST_FIELDS }[section];
+  const section: Section = SECTIONS.includes(raw as Section) ? (raw as Section) : "meta";
+  const fields = FIELDS[section];
   const values: Record<string, string> = {};
   for (const f of fields) values[f.key] = String(fd.get(f.key) ?? "").trim();
 
@@ -42,7 +43,7 @@ export async function connectionAction(_prev: FormState, fd: FormData): Promise<
       const { results } = await runDigest(merged);
       return { ok: results.every((r) => r.ok), results, at: Date.now() };
     }
-    const r = section === "meta" ? await testMeta(merged) : await testGoogle(merged);
+    const r = section === "meta" ? await testMeta(merged) : section === "ai" ? await testClaude(merged) : await testGoogle(merged);
     return { ok: r.ok, message: r.message, at: Date.now() };
   }
 

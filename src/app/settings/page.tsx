@@ -109,6 +109,28 @@ async function SettingsView({ searchParams }: { searchParams: PageProps<"/settin
         </div>
       </Section>
 
+      <div id="weekly-summary" className="scroll-mt-6">
+        <Section title="Weekly summary" sub="Claude reads each client's last 7 days and writes what changed and what to do this week.">
+          <div className="grid gap-x-5 md:grid-cols-2">
+            <CredentialsForm section="ai" fields={o.ai} />
+            <div className="space-y-2 p-4 text-[13px] text-ink-2">
+              <p>
+                <strong className="text-ink">Where it shows:</strong> at the top of each client&apos;s page, with a Write / Rewrite
+                button. Every Monday the digest writes a fresh one for every client and adds the headlines.
+              </p>
+              <p>
+                <strong className="text-ink">Getting a key:</strong> sign in at platform.claude.com, add billing, then API keys ›
+                Create key. Each summary costs a few cents.
+              </p>
+              <p>
+                <strong className="text-ink">What Claude sees:</strong> the client&apos;s numbers, campaigns and directions from this
+                dashboard. No lead names, phone numbers or emails.
+              </p>
+            </div>
+          </div>
+        </Section>
+      </div>
+
       <Section
         title="Clients"
         sub="Each client needs its account IDs, a GHL token for its sub-account, and a target cost per lead."

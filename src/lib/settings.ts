@@ -26,6 +26,10 @@ export interface DigestCreds {
   webhookUrl?: string;
 }
 
+export interface AiCreds {
+  apiKey?: string;
+}
+
 export interface FieldDef {
   key: string;
   label: string;
@@ -55,8 +59,13 @@ export const DIGEST_FIELDS: FieldDef[] = [
   { key: "webhookUrl", label: "Other webhook (Make.com, Zapier)", secret: true, env: "DIGEST_WEBHOOK_URL", optional: true, help: "Gets the digest as JSON with a WhatsApp-ready text field. Use it to post to a WhatsApp group." },
 ];
 
-export type Section = "meta" | "google" | "digest";
-const FIELDS: Record<Section, FieldDef[]> = { meta: META_FIELDS, google: GOOGLE_FIELDS, digest: DIGEST_FIELDS };
+export const AI_FIELDS: FieldDef[] = [
+  { key: "apiKey", label: "Claude API key", secret: true, env: "ANTHROPIC_API_KEY", help: "platform.claude.com › API keys › Create key. Billed per summary, a few cents each." },
+];
+
+export type Section = "meta" | "google" | "digest" | "ai";
+export const SECTIONS: Section[] = ["meta", "google", "digest", "ai"];
+export const FIELDS: Record<Section, FieldDef[]> = { meta: META_FIELDS, google: GOOGLE_FIELDS, digest: DIGEST_FIELDS, ai: AI_FIELDS };
 
 interface StoredClient extends ClientConfig {
   ghlToken?: string; // encrypted
@@ -67,6 +76,7 @@ interface StoredSettings {
   meta?: Record<string, string>; // encrypted values
   google?: Record<string, string>;
   digest?: Record<string, string>;
+  ai?: Record<string, string>;
   clients?: StoredClient[];
 }
 
@@ -75,6 +85,7 @@ export interface Settings {
   meta: MetaCreds;
   google: GoogleCreds;
   digest: DigestCreds;
+  ai: AiCreds;
   clients: ClientConfig[];
   ghlTokens: Record<string, string | undefined>;
 }
@@ -109,6 +120,7 @@ export const loadSettings = cache(async (): Promise<Settings> => {
     meta: await decryptSection("meta", stored),
     google: await decryptSection("google", stored),
     digest: await decryptSection("digest", stored),
+    ai: await decryptSection("ai", stored),
     clients,
     ghlTokens,
   };
@@ -143,6 +155,7 @@ export async function settingsOverview() {
     meta: await Promise.all(META_FIELDS.map((f) => statusFor(f, stored.meta?.[f.key]))),
     google: await Promise.all(GOOGLE_FIELDS.map((f) => statusFor(f, stored.google?.[f.key]))),
     digest: await Promise.all(DIGEST_FIELDS.map((f) => statusFor(f, stored.digest?.[f.key]))),
+    ai: await Promise.all(AI_FIELDS.map((f) => statusFor(f, stored.ai?.[f.key]))),
     clients: await Promise.all(
       list.map(async (c) => {
         const { ghlToken, ...rest } = c as StoredClient;

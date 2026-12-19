@@ -5,6 +5,9 @@ import { Suspense } from "react";
 import { CampaignTable, ChannelTable, Funnel, LeadsTable, Pacing, SpeedToLeadPanel, StaleTable } from "@/components/blocks";
 import TrendChart from "@/components/TrendChart";
 import { getTodos } from "@/lib/todos";
+import { loadSettings } from "@/lib/settings";
+import { getSummaries } from "@/lib/summary";
+import { WeeklySummaryCard } from "@/components/WeeklySummaryCard";
 import { DirectionList, HealthChip, RangeTabs, RefreshLink, Section, Skeleton, SourceBadges, StatTile } from "@/components/ui";
 import { getClientReport } from "@/lib/data";
 import { parseRangeKey, prettyDate, todayLocal } from "@/lib/dates";
@@ -24,7 +27,7 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
   const [{ slug }, sp] = await Promise.all([params, searchParams]);
   await connection();
   const key = parseRangeKey(sp.range);
-  const r = await getClientReport(slug, key, sp.fresh === "1");
+  const [r, settings, summaries] = await Promise.all([getClientReport(slug, key, sp.fresh === "1"), loadSettings(), getSummaries()]);
   if (!r) notFound();
 
   const c = r.client.currency ?? "GBP";
@@ -99,6 +102,8 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
           sub={T.roas != null ? `${num(T.roas, 1)}× return on ad spend so far` : "From leads in this period, so far"}
         />
       </div>
+
+      <WeeklySummaryCard slug={slug} summary={summaries[slug]} hasKey={!!settings.ai.apiKey} now={Date.now()} />
 
       <div className="grid gap-5 lg:grid-cols-12">
         <Section

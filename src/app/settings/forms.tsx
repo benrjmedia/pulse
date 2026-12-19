@@ -97,7 +97,7 @@ export function CredentialsForm({
   fields,
   testLabel = "Test connection",
 }: {
-  section: "meta" | "google" | "digest";
+  section: "meta" | "google" | "digest" | "ai";
   fields: FieldStatus[];
   testLabel?: string;
 }) {

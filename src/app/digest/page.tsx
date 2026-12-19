@@ -5,19 +5,24 @@ import { CopyButton } from "@/components/CopyButton";
 import { Section, Skeleton } from "@/components/ui";
 import { getAllReports } from "@/lib/data";
 import { buildDigest, DIGEST_RANGE, digestText } from "@/lib/digest";
+import { getSummaries } from "@/lib/summary";
 import { getTodos } from "@/lib/todos";
 
-export default function DigestPage() {
+export default function DigestPage(props: PageProps<"/digest">) {
   return (
     <Suspense fallback={<Skeleton />}>
-      <DigestPreview />
+      <DigestPreview searchParams={props.searchParams} />
     </Suspense>
   );
 }
 
-async function DigestPreview() {
+async function DigestPreview({ searchParams }: Pick<PageProps<"/digest">, "searchParams">) {
+  const sp = await searchParams;
   await connection();
-  const digest = buildDigest(await getAllReports(DIGEST_RANGE), await getTodos());
+  // Monday's version carries each client's weekly summary; the preview shows the saved ones.
+  const weekly = sp.weekly === "1";
+  const [reports, todos, summaries] = await Promise.all([getAllReports(DIGEST_RANGE), getTodos(), weekly ? getSummaries() : {}]);
+  const digest = buildDigest(reports, todos, summaries);
   const text = digestText(digest, "whatsapp");
   return (
     <div className="mx-auto max-w-3xl space-y-5">
@@ -28,6 +33,14 @@ async function DigestPreview() {
           </div>
           <h1 className="mt-0.5 text-xl font-semibold tracking-tight">Morning digest</h1>
           <p className="mt-0.5 text-sm text-ink-2">What the team gets on weekday mornings, from today&apos;s data. Ready to paste into WhatsApp.</p>
+          <div className="mt-2 flex gap-1 text-xs" role="group" aria-label="Which day">
+            <Link href="/digest" aria-current={weekly ? undefined : "page"} className={`rounded-md border border-line px-2 py-1 ${weekly ? "text-ink-2 hover:bg-hover" : "bg-hover font-medium"}`}>
+              Tuesday to Friday
+            </Link>
+            <Link href="/digest?weekly=1" aria-current={weekly ? "page" : undefined} className={`rounded-md border border-line px-2 py-1 ${weekly ? "bg-hover font-medium" : "text-ink-2 hover:bg-hover"}`}>
+              Monday, with weekly summaries
+            </Link>
+          </div>
         </div>
         <CopyButton text={text} label="Copy for WhatsApp" />
       </div>

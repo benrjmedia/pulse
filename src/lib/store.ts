@@ -5,7 +5,7 @@
  * Secret values are encrypted with AES-256-GCM before they are written anywhere.
  */
 import "server-only";
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -71,7 +71,7 @@ export async function writeRaw(value: unknown): Promise<void> {
     return;
   }
   await mkdir(DATA_DIR, { recursive: true });
-  const tmp = `${FILE}.${process.pid}.tmp`;
+  const tmp = `${FILE}.${process.pid}.${randomUUID()}.tmp`;
   await writeFile(tmp, text, { mode: 0o600 });
   await rename(tmp, FILE);
 }
@@ -93,7 +93,7 @@ export async function writeJsonFile(name: string, value: unknown): Promise<void>
   if (!info.writable) throw new Error(info.problem);
   await mkdir(DATA_DIR, { recursive: true });
   const file = path.join(/*turbopackIgnore: true*/ DATA_DIR, name);
-  const tmp = `${file}.${process.pid}.tmp`;
+  const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`; // unique, so parallel writes can't clash
   await writeFile(tmp, JSON.stringify(value, null, 2), { mode: 0o600 });
   await rename(tmp, file);
 }

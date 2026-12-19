@@ -277,3 +277,15 @@ export interface ClientReport {
   directions: Direction[];
   health: "on_track" | "attention" | "at_risk";
 }
+
+/** Claude's written read of one client's last 7 complete days. */
+export interface WeeklySummary {
+  headline: string;
+  changes: string[];
+  actions: string[];
+  /** The 7 days it covers (YYYY-MM-DD). */
+  since: string;
+  until: string;
+  writtenAt: number;
+  model: string;
+}

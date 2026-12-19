@@ -60,11 +60,12 @@ async function getSnapshot(client: ClientConfig, range: DateRange, s: Settings, 
   };
 }
 
-export async function getClientReport(slug: string, key: RangeKey, fresh = false): Promise<ClientReport | null> {
+/** `today` moves the range back, e.g. to yesterday for the last 7 complete days. */
+export async function getClientReport(slug: string, key: RangeKey, fresh = false, today?: string): Promise<ClientReport | null> {
   const s = await loadSettings();
   const client = s.clients.find((c) => c.slug === slug);
   if (!client) return null;
-  const range = resolveRange(key);
+  const range = resolveRange(key, today);
   const prev = previousRange(range);
   const [cur, before, replies] = await Promise.all([
     getSnapshot(client, range, s, fresh),
@@ -77,8 +78,8 @@ export async function getClientReport(slug: string, key: RangeKey, fresh = false
   return buildReport(client, range, prev, cur, before);
 }
 
-export async function getAllReports(key: RangeKey, fresh = false): Promise<ClientReport[]> {
+export async function getAllReports(key: RangeKey, fresh = false, today?: string): Promise<ClientReport[]> {
   const s = await loadSettings();
-  const reports = await Promise.all(s.clients.map((c) => getClientReport(c.slug, key, fresh)));
+  const reports = await Promise.all(s.clients.map((c) => getClientReport(c.slug, key, fresh, today)));
   return reports.filter((r): r is ClientReport => r !== null);
 }
