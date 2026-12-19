@@ -1,3 +1,4 @@
+import { addDays } from "../dates";
 import { errorText } from "../format";
 import { createHmac } from "node:crypto";
 import type { MetaCreds } from "../settings";
@@ -80,6 +81,18 @@ function leadsFrom(actions: Action[] | undefined, types?: string[]): number {
     (byType.get("onsite_conversion.lead_grouped") ?? 0) +
     (byType.get("offsite_conversion.fb_pixel_lead") ?? 0)
   );
+}
+
+/** Spend per campaign over the last `days` days (today included), to see what's running now. */
+export async function fetchMetaRecent(client: ClientConfig, creds: MetaCreds, days: number, today: string): Promise<Record<string, number> | null> {
+  if (!client.metaAdAccountId || !creds.accessToken) return null;
+  const rows = await graphList(`${metaAccount(client.metaAdAccountId)}/insights`, {
+    level: "campaign",
+    fields: "campaign_id,spend",
+    time_range: JSON.stringify({ since: addDays(today, 1 - days), until: today }),
+    limit: "200",
+  }, creds);
+  return Object.fromEntries(rows.map((r: any) => [String(r.campaign_id), Number(r.spend) || 0]));
 }
 
 export const metaAccount = (id: string) => (id.startsWith("act_") ? id : `act_${id.trim()}`);

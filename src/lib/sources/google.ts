@@ -1,3 +1,4 @@
+import { addDays } from "../dates";
 import { errorText } from "../format";
 import type { GoogleCreds } from "../settings";
 import type { AdCampaign, AdSourceData, ClientConfig, DailyAdPoint, DateRange } from "../types";
@@ -82,6 +83,20 @@ export async function gaql(customerId: string, query: string, creds: GoogleCreds
 
 const micros = (v: unknown) => (Number(v) || 0) / 1_000_000;
 const share = (v: unknown) => (v == null ? undefined : Number(v));
+
+/** Spend per campaign over the last `days` days (today included), to see what's running now. */
+export async function fetchGoogleRecent(client: ClientConfig, creds: GoogleCreds, days: number, today: string): Promise<Record<string, number> | null> {
+  if (!client.googleAdsCustomerId || !googleReady(creds)) return null;
+  const rows = await gaql(
+    client.googleAdsCustomerId,
+    `SELECT campaign.id, metrics.cost_micros FROM campaign
+     WHERE segments.date BETWEEN '${addDays(today, 1 - days)}' AND '${today}' AND metrics.cost_micros > 0`,
+    creds,
+  );
+  const out: Record<string, number> = {};
+  for (const r of rows) out[String(r.campaign.id)] = (out[String(r.campaign.id)] ?? 0) + micros(r.metrics.costMicros);
+  return out;
+}
 
 export async function fetchGoogle(client: ClientConfig, range: DateRange, creds: GoogleCreds): Promise<AdSourceData> {
   if (!client.googleAdsCustomerId || !googleReady(creds)) return { campaigns: [], daily: [], status: { state: "off", message: "Not connected" } };

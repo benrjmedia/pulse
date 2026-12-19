@@ -6,9 +6,9 @@ import { demoSnapshot } from "./demo";
 import { buildReport } from "./metrics";
 import { loadSettings, type Settings } from "./settings";
 import { fetchGhlActivity, fetchGhlPipeline, fetchGhlReplies, coversRange, sliceActivity, type GhlActivity } from "./sources/ghl";
-import { fetchGoogle } from "./sources/google";
-import { fetchMeta } from "./sources/meta";
-import type { ClientConfig, ClientReport, DateRange, PipelineInfo, RangeKey, Snapshot, SourceStatus } from "./types";
+import { fetchGoogle, fetchGoogleRecent } from "./sources/google";
+import { fetchMeta, fetchMetaRecent } from "./sources/meta";
+import type { ClientConfig, ClientReport, DateRange, PipelineInfo, RangeKey, RecentDelivery, Snapshot, SourceStatus } from "./types";
 
 const ok = (v: { status: SourceStatus }) => v.status.state !== "error";
 const stamp = <T extends { status: SourceStatus }>(c: Cached<T>): T => ({
@@ -114,6 +114,21 @@ function warmOtherRanges(client: ClientConfig, s: Settings, current: RangeKey) {
   }
 }
 
+// ---------- what's spending right now ----------
+
+const RECENT_DAYS = 3;
+
+/** Spend per campaign over the last 3 days, from Meta and Google. A failed call just leaves that platform unknown. */
+async function loadRecent(client: ClientConfig, s: Settings): Promise<RecentDelivery> {
+  const today = todayLocal();
+  const quiet = <T,>(p: Promise<T>) => p.catch(() => null);
+  const [meta, google] = await Promise.all([
+    quiet(fetchMetaRecent(client, s.meta, RECENT_DAYS, today)),
+    quiet(fetchGoogleRecent(client, s.google, RECENT_DAYS, today)),
+  ]);
+  return { days: RECENT_DAYS, meta, google };
+}
+
 /** `today` moves the range back, e.g. to yesterday for the last 7 complete days. */
 export async function getClientReport(slug: string, key: RangeKey, fresh = false, today?: string): Promise<ClientReport | null> {
   const s = await loadSettings();
@@ -121,14 +136,17 @@ export async function getClientReport(slug: string, key: RangeKey, fresh = false
   if (!client) return null;
   const range = resolveRange(key, today);
   const prev = previousRange(range);
-  const [cur, before, replies] = await Promise.all([
+  const [cur, before, replies, recent] = await Promise.all([
     getSnapshot(client, range, s, fresh),
     getSnapshot(client, prev, s, fresh),
     // Speed to lead: a rolling 7-day window, the same for every date range.
     client.demo ? undefined : swr(cacheKey("ghl-replies", s.updatedAt, client.slug, client.ghlLocationId),
       () => fetchGhlReplies(client, s.ghlTokens[client.slug]), { ok: (v) => v.status.state !== "error", force: fresh }),
+    client.demo ? undefined : swr(cacheKey("recent", s.updatedAt, client.slug, client.metaAdAccountId, client.googleAdsCustomerId, todayLocal()),
+      () => loadRecent(client, s), { ok: () => true, force: fresh }),
   ]);
   if (replies) cur.replies = stamp(replies);
+  if (recent) cur.recent = recent.value;
   if (!today) warmOtherRanges(client, s, key);
   return buildReport(client, range, prev, cur, before);
 }

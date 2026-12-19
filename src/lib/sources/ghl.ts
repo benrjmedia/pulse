@@ -333,7 +333,9 @@ export async function fetchGhlReplies(client: ClientConfig, token: string | unde
   if (!client.ghlLocationId || !token) return { since, byContact: {}, status: { state: "off", message: "Connect GHL for this client to measure how fast leads get a reply." } };
   const base = { locationId: client.ghlLocationId, limit: 500, sortBy: "createdAt", sortOrder: "desc" };
   const byContact: Record<string, FirstReply> = {};
+  const types: Record<string, number> = {};
   const note = (m: any, at: string) => {
+    if (m.direction === "outbound" && m.messageType) types[m.messageType] = (types[m.messageType] ?? 0) + 1;
     if (m.direction !== "outbound" || !m.contactId || !REPLY_TYPES.has(m.messageType)) return;
     const call = CALL_TYPES.has(m.messageType);
     if (!call && FAILED.has(m.status)) return;
@@ -377,7 +379,10 @@ export async function fetchGhlReplies(client: ClientConfig, token: string | unde
       // Ran out of pages before reaching the start: only judge leads we have the full history for.
       if (page === MAX_MESSAGE_PAGES - 1) since = oldest;
     }
-    return { since, byContact, status: { state: "live" } };
+    const outbound = Object.entries(types)
+      .map(([type, count]) => ({ type, count, counted: REPLY_TYPES.has(type) }))
+      .sort((a, b) => b.count - a.count);
+    return { since, byContact, status: { state: "live" }, outbound };
   } catch (e) {
     if (isScopeError(e)) {
       return {

@@ -19,6 +19,9 @@ export function buildDirections(r: ReportBase): Direction[] {
   const perMonth = 30 / range.days;
   const add = (d: Omit<Direction, "clientSlug" | "clientName">) =>
     out.push({ ...d, clientSlug: client.slug, clientName: client.name });
+  // Ad advice only makes sense for what's running now.
+  const anyRunning = r.adsRunning.meta || r.adsRunning.google;
+  const adsConnected = (["meta", "google"] as const).filter((p) => r.sources[p].state === "live" || r.sources[p].state === "demo");
 
   // ---- broken connections first: every other number is wrong without them
   for (const key of ["meta", "google", "ghl"] as const) {
@@ -47,21 +50,35 @@ export function buildDirections(r: ReportBase): Direction[] {
     });
   }
 
+  if (adsConnected.length && !anyRunning) {
+    add({
+      id: "ads-off",
+      severity: "info",
+      area: "Ads",
+      title: "No ads running right now",
+      why: `Every ${adsConnected.map((p) => NAMES[p]).join(" and ")} campaign is paused or hasn't spent in the last 3 days. The numbers on this page are from when they ran, so ad advice (pause, scale, budgets) is switched off until a campaign is back on.`,
+      action: "Nothing to do if the ads are meant to be off. If they should be running, check the campaigns, ad sets and billing in the ad account.",
+    });
+  }
+
   // ---- tracking: platform-reported leads vs what actually landed in GHL
   for (const ch of r.channels) {
     if (ch.channel === "other" || ch.platformLeads < 8 || ch.matchRate == null || ch.matchRate >= 0.75) continue;
     if (r.sources.ghl.state !== "live" && r.sources.ghl.state !== "demo") continue;
     const name = NAMES[ch.channel];
+    const live = r.adsRunning[ch.channel];
     add({
       id: `tracking-${ch.channel}`,
-      severity: ch.matchRate < 0.5 ? "critical" : "warning",
+      // Still worth fixing with the ads off, but not urgent until they're back on.
+      severity: !live ? "info" : ch.matchRate < 0.5 ? "critical" : "warning",
       area: "Tracking",
       title: `${name} claims ${num(ch.platformLeads)} leads, GHL only got ${ch.ghlLeads}`,
       why:
         `${pct(1 - ch.matchRate)} of the leads ${name} reports never show up in GHL as ${name} leads. ` +
         `They're either not reaching GHL or arriving without source data` +
         (r.unattributedLeads ? ` (${r.unattributedLeads} leads this period have no source at all)` : "") +
-        `. Real CPL is ${m(ch.cpl)}, not the ${m(ratio(ch.spend, ch.platformLeads))} ${name} shows.`,
+        `. Real CPL is ${m(ch.cpl)}, not the ${m(ratio(ch.spend, ch.platformLeads))} ${name} shows.` +
+        (live ? "" : ` ${name} ads are off now: fix this before they go back on.`),
       action:
         ch.channel === "meta"
           ? "In GHL › Settings › Integrations › Facebook, check every live lead form is connected. Add utm_source=facebook&utm_campaign={{campaign.id}} to every ad URL. Then submit a test lead and confirm it lands in GHL with the right source."
@@ -74,12 +91,13 @@ export function buildDirections(r: ReportBase): Direction[] {
   // Where spare budget should go: cheapest on-target campaign that can actually absorb
   // more (brand search can't, and neither can a Meta audience that's already saturated).
   const best = r.campaigns
-    .filter((c) => c.cpl != null && c.cpl <= target && c.spend > 0 && !/brand/i.test(c.name))
+    .filter((c) => c.running && c.cpl != null && c.cpl <= target && c.spend > 0 && !/brand/i.test(c.name))
     .filter((c) => (c.platform === "google" ? (c.budgetLostIS ?? 0) >= 0.1 : (c.frequency ?? 0) < 2.5))
     .sort((a, b) => (a.cpl ?? 0) - (b.cpl ?? 0))[0];
 
   for (const c of r.campaigns) {
-    if (c.spend <= 0) continue;
+    // Paused or stopped campaigns: nothing to pause, cut, scale or refresh.
+    if (c.spend <= 0 || !c.running) continue;
     const plat = NAMES[c.platform];
     const leads = c.cplBasis === "ghl" ? c.ghlLeads : c.platformLeads;
     const leadWord = c.cplBasis === "ghl" ? "GHL leads" : "leads";
@@ -264,7 +282,7 @@ export function buildDirections(r: ReportBase): Direction[] {
       severity: value >= (client.targets.monthlyBudget ?? target * 100) * 3 ? "critical" : "warning",
       area: "Sales",
       title: `${stale.length} deals stuck for 14+ days${value ? `: ${m(value)} in pipeline` : ""}`,
-      why: "Open deals that haven't moved stage in two weeks rarely close without a push, and they make the pipeline look healthier than it is.",
+      why: `${r.booking.mode === "stage" && r.booking.stage ? `Deals that reached "${r.booking.stage}" or later` : "Open deals"} that haven't moved stage in two weeks rarely close without a push, and they make the pipeline look healthier than it is.`,
       action: "Go through the stale list below. Call each one, send a check-in with a reason to act now (availability, a price hold), and mark dead deals as Lost.",
       impact: value * 0.15,
     });
@@ -305,7 +323,7 @@ export function buildDirections(r: ReportBase): Direction[] {
 
   // ---- money: ROAS, CPL trend, pacing
   const minRoas = client.targets.minRoas;
-  if (minRoas && T.roas != null && range.days >= 14 && T.spend >= 5 * target && T.roas < minRoas) {
+  if (anyRunning && minRoas && T.roas != null && range.days >= 14 && T.spend >= 5 * target && T.roas < minRoas) {
     add({
       id: "roas",
       severity: "warning",
@@ -317,7 +335,7 @@ export function buildDirections(r: ReportBase): Direction[] {
   }
 
   // Only compare periods with enough leads on both sides to mean something.
-  const enough = T.paidLeads >= 20 && r.prevTotals.paidLeads >= 20;
+  const enough = anyRunning && T.paidLeads >= 20 && r.prevTotals.paidLeads >= 20;
   const cplChange = enough ? change(T.cpl, r.prevTotals.cpl) : null;
   if (cplChange != null && cplChange > 0.25 && (T.cpl ?? 0) > target * 0.9) {
     add({
@@ -341,7 +359,7 @@ export function buildDirections(r: ReportBase): Direction[] {
   }
 
   const p = r.pacing;
-  if (p?.monthlyBudget) {
+  if (anyRunning && p?.monthlyBudget) {
     const dim = daysInMonth(todayLocal());
     const share = p.projectedMonth / p.monthlyBudget;
     if (share > 1.1) {
@@ -350,7 +368,7 @@ export function buildDirections(r: ReportBase): Direction[] {
         severity: "warning",
         area: "Ads",
         title: `Overspending: on track for ${m(p.projectedMonth)} vs ${m(p.monthlyBudget)} budget`,
-        why: `Spending ${m(p.avgDailySpend)}/day. The budget allows ${m(p.monthlyBudget / dim)}/day.`,
+        why: `${p.spentSoFar != null ? `${m(p.spentSoFar)} spent so far this month, s` : "S"}pending ${m(p.avgDailySpend)}/day over the last week. The budget allows ${m(p.monthlyBudget / dim)}/day.`,
         action: `Cut daily spend by about ${m(p.avgDailySpend - p.monthlyBudget / dim)} (${pct(1 - 1 / share)}), starting with the highest-CPL campaign.`,
         impact: p.projectedMonth - p.monthlyBudget,
       });
@@ -360,7 +378,7 @@ export function buildDirections(r: ReportBase): Direction[] {
         severity: "info",
         area: "Ads",
         title: `Underspending: on track for ${m(p.projectedMonth)} of ${m(p.monthlyBudget)}`,
-        why: `Spending ${m(p.avgDailySpend)}/day. The budget allows ${m(p.monthlyBudget / dim)}/day.`,
+        why: `${p.spentSoFar != null ? `${m(p.spentSoFar)} spent so far this month, s` : "S"}pending ${m(p.avgDailySpend)}/day over the last week. The budget allows ${m(p.monthlyBudget / dim)}/day.`,
         action: `There's room for about ${m(p.monthlyBudget / dim - p.avgDailySpend)}/day more${best ? `. Put it on "${best.name}" (CPL ${m(best.cpl)})` : ", on the campaign with the best CPL"}.`,
       });
     }
@@ -374,14 +392,14 @@ export function buildDirections(r: ReportBase): Direction[] {
       area: "Tracking",
       title: `${pct(r.unattributedLeads / T.ghlLeads)} of leads have no source`,
       why: `${r.unattributedLeads} of ${T.ghlLeads} GHL leads can't be tied to Meta, Google or anything else, so CPL by channel is understated.`,
-      action: "Add UTMs everywhere. Meta URL parameters: utm_source=facebook&utm_medium=paid&utm_campaign={{campaign.id}}. Google tracking template: {lpurl}?utm_source=google&utm_medium=cpc&utm_campaign={campaignid}. Capture leads with GHL forms so attribution is saved.",
+      action: "Add UTMs everywhere. Meta URL parameters: utm_source=facebook&utm_medium=paid&utm_campaign={{campaign.id}}. Google account-level Final URL suffix: utm_source=google&utm_medium=cpc&utm_campaign={campaignid}. Capture leads with GHL forms so attribution is saved.",
     });
   }
 
   if (T.spend >= 2 * target && T.ghlLeads === 0 && r.sources.ghl.state === "live") {
     add({
       id: "no-leads",
-      severity: "critical",
+      severity: anyRunning ? "critical" : "warning",
       area: "Tracking",
       title: `${m(T.spend)} spent and zero leads in GHL`,
       why: "Either the ads aren't producing leads, or leads aren't being created in this GHL sub-account.",

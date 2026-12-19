@@ -157,7 +157,7 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
         <ChannelTable r={r} />
       </Section>
 
-      <Section title="Campaigns" sub="Sorted by spend. CPL uses GHL leads matched by campaign where possible.">
+      <Section title="Campaigns" sub="Running campaigns first, then by spend. CPL uses GHL leads matched by campaign where possible.">
         <CampaignTable r={r} />
       </Section>
 
@@ -168,7 +168,7 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
         >
           <LeadsTable leads={r.leadsToAction} />
         </Section>
-        <Section title="Stuck deals" sub="Open deals that haven't changed stage in 14+ days, biggest first">
+        <Section title="Stuck deals" sub={r.booking.mode === "stage" && r.booking.stage ? `Deals at "${r.booking.stage}" or later that haven't changed stage in 14+ days, biggest first` : "Open deals that haven't changed stage in 14+ days, biggest first"}>
           <StaleTable deals={r.staleDeals} currency={c} />
         </Section>
       </div>

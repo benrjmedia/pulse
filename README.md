@@ -88,7 +88,7 @@ The dashboard credits a GHL lead to Meta or Google from the contact's first-touc
 campaign**, every ad needs the campaign ID in its URL:
 
 - **Meta** URL parameters: `utm_source=facebook&utm_medium=paid&utm_campaign={{campaign.id}}`
-- **Google** tracking template: `{lpurl}?utm_source=google&utm_medium=cpc&utm_campaign={campaignid}`
+- **Google** account-level Final URL suffix: `utm_source=google&utm_medium=cpc&utm_campaign={campaignid}`
   (and keep auto-tagging on)
 
 Until that's in place, campaign CPL falls back to the platform's own lead count (marked `*`).
@@ -97,11 +97,19 @@ Until that's in place, campaign CPL falls back to the platform's own lead count 
 
 All rules are in `src/lib/directions.ts`, in plain code. Change thresholds there.
 
+**Running campaigns.** A campaign counts as running when it's switched on (Meta `ACTIVE`,
+`IN_PROCESS` or `WITH_ISSUES`; Google `ENABLED`) and spent something in the last 3 days. Campaign
+advice (pause, cut back, scale, fatigue, CTR, Ad Rank) only covers running campaigns, so a
+campaign that's already stopped never gets "Pause it". With nothing running, ROAS, CPL trend and
+pacing directions are off too, a tracking gap drops to FYI, and Pulse shows "No ads running right
+now" instead. If the last-3-days check fails, the on/off status alone decides.
+
 | Direction | Fires when |
 |---|---|
 | Connection failing | A Meta / Google / GHL call errors |
-| Tracking gap | Platform reports 8+ leads and under 75% reach GHL (critical under 50%) |
-| Pause campaign | Spent 2× target CPL with zero leads |
+| No ads running | Meta or Google is connected but no campaign is running (FYI) |
+| Tracking gap | Platform reports 8+ leads and under 75% reach GHL (critical under 50%; FYI while that channel's ads are off) |
+| Pause campaign | A running campaign spent 2× target CPL with zero leads |
 | Cut back campaign | CPL over 1.5× target after spending 3× target |
 | Scale campaign | CPL under 75% of target with 6+ leads, and room to grow (Google losing 15%+ to budget, or Meta frequency under 2.5) |
 | Creative fatigue | Meta frequency 3+ (warning from 3.5) |
@@ -114,11 +122,11 @@ All rules are in `src/lib/directions.ts`, in plain code. Change thresholds there
 | Booked stage missing | The "counts as booked" stage was renamed or deleted in GHL (falls back to calendar appointments) |
 | Show rate | Under target with 5+ marked appointments |
 | Unmarked appointments | 30%+ of past appointments have no showed/no-show outcome |
-| Stuck deals | 3+ open deals past the first stage, created in the last 90 days, with no stage change for 14 days |
+| Stuck deals | 3+ open deals created in the last 90 days with no stage change for 14 days, counted from the "counts as booked" stage onwards (or past the first stage when booked comes from calendars) |
 | Old open deals | 10+ open deals created over 90 days ago (FYI: mark them Won or Lost) |
-| ROAS | Under `minRoas` over 14+ days |
-| CPL trend | True CPL up 25%+ or down 20%+ on the previous period (needs 20+ leads in each) |
-| Budget pacing | Projected month spend over 110% or under 85% of `monthlyBudget` |
+| ROAS | Under `minRoas` over 14+ days, while ads are running |
+| CPL trend | True CPL up 25%+ or down 20%+ on the previous period (needs 20+ leads in each, and ads running) |
+| Budget pacing | Projected month spend over 110% or under 85% of `monthlyBudget`. Projected = this month's spend so far + the last 7 days' daily average × days left (0 when nothing is running) |
 | Unattributed leads | Over 20% of leads have no source at all |
 
 Severity sets the order: **Fix now** › **This week** › **Opportunity** › **FYI**. Client status is

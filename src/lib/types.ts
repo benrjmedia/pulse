@@ -140,6 +140,8 @@ export interface Snapshot {
   ghl: GhlData;
   /** First replies to recent leads, from GHL conversations (current period only). */
   replies?: RepliesData;
+  /** What's spending right now (current period only). */
+  recent?: RecentDelivery;
 }
 
 /** ISO times of the first outbound reply, and of the first call or message from a team member. */
@@ -153,6 +155,18 @@ export interface RepliesData {
   since: string;
   byContact: Record<string, FirstReply>;
   status: SourceStatus;
+  /** Outbound messages seen since `since`, by GHL message type, and whether that type counts as a reply. */
+  outbound?: { type: string; count: number; counted: boolean }[];
+}
+
+/**
+ * Spend per campaign ID over the last few days, to tell campaigns that are running now from
+ * ones that are paused or stopped. null when the platform isn't connected or the call failed.
+ */
+export interface RecentDelivery {
+  days: number;
+  meta: Record<string, number> | null;
+  google: Record<string, number> | null;
 }
 
 export interface SpeedToLead {
@@ -165,6 +179,8 @@ export interface SpeedToLead {
   within5: number | null;
   /** Share of leads that got a call or a message from a team member. */
   teamTouched: number | null;
+  /** Outbound messages in GHL over the same window, by type: shows what was and wasn't counted. */
+  outbound: { type: string; count: number; counted: boolean }[];
 }
 
 export interface ChannelMetrics {
@@ -186,6 +202,8 @@ export interface ChannelMetrics {
 }
 
 export interface CampaignRow extends AdCampaign {
+  /** Switched on and spent in the last few days. Ad advice is only given for running campaigns. */
+  running: boolean;
   ghlLeads: number;
   /** Cost per lead using GHL leads when campaign attribution is good enough, else platform leads. */
   cpl: number | null;
@@ -262,7 +280,13 @@ export interface ClientReport {
   pastAppointments: { showed: number; noshow: number; unmarked: number };
   attributionCoverage: { meta: number | null; google: number | null };
   unattributedLeads: number;
-  pacing: { avgDailySpend: number; projectedMonth: number; monthlyBudget?: number } | null;
+  /**
+   * Month spend so far plus the current daily rate for the days left. null when the period
+   * doesn't reach this month (e.g. last month).
+   */
+  pacing: { avgDailySpend: number; projectedMonth: number; spentSoFar: number | null; monthlyBudget?: number } | null;
+  /** Which platforms have a campaign running right now. */
+  adsRunning: { meta: boolean; google: boolean };
   /** False when GHL has no calendar appointments at all, so booking numbers mean nothing. */
   bookingTracked: boolean;
   /** How "booked" is measured for this client. `problem` is set when the chosen stage can't be found. */

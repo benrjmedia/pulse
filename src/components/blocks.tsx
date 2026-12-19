@@ -1,6 +1,6 @@
 import { addDays, todayLocal } from "@/lib/dates";
 import { ago, mins, money, num, pct, shortDate } from "@/lib/format";
-import type { ClientReport, LeadToAction, StaleDeal } from "@/lib/types";
+import type { CampaignRow, ClientReport, LeadToAction, StaleDeal } from "@/lib/types";
 import { CHANNEL_LABEL, ChannelDot, SeverityIcon } from "./ui";
 
 // ---------- funnel: what the paid channels actually produced ----------
@@ -52,12 +52,26 @@ export function Funnel({ r }: { r: ClientReport }) {
 export function Pacing({ r }: { r: ClientReport }) {
   const p = r.pacing;
   const c = r.client.currency;
-  if (!p) return <p className="px-4 py-3 text-xs text-ink-2">Not enough complete days yet.</p>;
+  if (!p) {
+    return (
+      <p className="px-4 py-3 text-xs text-ink-2">
+        {r.range.until < addDays(todayLocal(), -1) ? "Pacing is for this month. Pick a range that includes this week to see it." : "Not enough complete days yet."}
+      </p>
+    );
+  }
+  const soFar = p.spentSoFar != null ? `${money(p.spentSoFar, c)} spent so far this month` : null;
+  if (!r.adsRunning.meta && !r.adsRunning.google) {
+    return (
+      <p className="px-4 py-3 text-sm text-ink-2">
+        No ads running right now{soFar ? `. ${soFar}` : ""}.
+      </p>
+    );
+  }
   if (!p.monthlyBudget) {
     return (
       <p className="px-4 py-3 text-sm">
-        On track for <strong>{money(p.projectedMonth, c)}</strong> this month ({money(p.avgDailySpend, c)}/day). Add{" "}
-        <code className="text-xs">targets.monthlyBudget</code> to compare with a budget.
+        On track for <strong>{money(p.projectedMonth, c)}</strong> this month ({money(p.avgDailySpend, c)}/day{soFar ? `, ${soFar}` : ""}). Set a
+        monthly budget for this client in Settings to compare.
       </p>
     );
   }
@@ -81,7 +95,9 @@ export function Pacing({ r }: { r: ClientReport }) {
         <div className="absolute -top-1 h-4 w-px" style={{ left: `${(1 / 1.5) * 100}%`, background: "var(--ink-2)" }} title="Budget" />
       </div>
       <div className="mt-1.5 flex justify-between text-xs text-ink-2">
-        <span>{money(p.avgDailySpend, c)}/day now</span>
+        <span>
+          {money(p.avgDailySpend, c)}/day over the last week{soFar ? ` · ${soFar}` : ""}
+        </span>
         <span>Budget line = {pct(1)}</span>
       </div>
     </div>
@@ -154,6 +170,15 @@ function CplCell({ cpl, target, currency, basis }: { cpl: number | null; target:
   );
 }
 
+/** "running", "paused", or "on, no spend in 3 days" for a campaign left on that isn't delivering. */
+function campaignState(x: CampaignRow): string {
+  if (x.running) return "running";
+  const status = x.status.toLowerCase().replace(/_/g, " ");
+  return status === "active" || status === "enabled" || status === "in process" || status === "with issues"
+    ? "on, but no spend in 3 days"
+    : status;
+}
+
 export function CampaignTable({ r }: { r: ClientReport }) {
   const c = r.client.currency;
   const anyPlatformBasis = r.campaigns.some((x) => x.cplBasis === "platform");
@@ -176,14 +201,14 @@ export function CampaignTable({ r }: { r: ClientReport }) {
           </thead>
           <tbody>
             {r.campaigns.map((x) => (
-              <tr key={`${x.platform}-${x.id}`}>
+              <tr key={`${x.platform}-${x.id}`} className={x.running ? undefined : "text-ink-2"}>
                 <td className="max-w-[320px]">
                   <div className="flex items-center gap-2">
                     <ChannelDot channel={x.platform} />
                     <span className="truncate font-medium" title={x.name}>{x.name}</span>
                   </div>
                   <div className="ml-[18px] text-xs text-ink-2">
-                    {x.platform === "meta" ? "Meta" : "Google"} · {x.status.toLowerCase().replace(/_/g, " ")}
+                    {x.platform === "meta" ? "Meta" : "Google"} · {campaignState(x)}
                   </div>
                 </td>
                 <td className="num">{money(x.spend, c)}</td>
@@ -281,8 +306,32 @@ export function SpeedToLeadPanel({ r }: { r: ClientReport }) {
         Leads since {shortDate(sp.since)} that are at least 15 minutes old.
         A reply is an SMS, WhatsApp, call or DM from GHL. Emails don&apos;t count, so auto-confirmations can&apos;t hide a slow reply.
       </p>
+      {sp.outbound.length > 0 && (
+        <p className="mt-1 text-xs text-ink-2">
+          Outbound in GHL since {shortDate(sp.since)}: counted{" "}
+          {sp.outbound.filter((o) => o.counted).map((o) => `${messageTypeName(o.type)} ${num(o.count)}`).join(" · ") || "none"}
+          {sp.outbound.some((o) => !o.counted) && (
+            <>
+              ; not counted {sp.outbound.filter((o) => !o.counted).map((o) => `${messageTypeName(o.type)} ${num(o.count)}`).join(" · ")}
+            </>
+          )}
+          .
+        </p>
+      )}
     </div>
   );
+}
+
+const TYPE_NAMES: Record<string, string> = {
+  TYPE_SMS: "SMS", TYPE_WHATSAPP: "WhatsApp", TYPE_CALL: "calls", TYPE_PHONE: "calls", TYPE_CUSTOM_CALL: "calls",
+  TYPE_EMAIL: "email", TYPE_CUSTOM_EMAIL: "email", TYPE_FACEBOOK: "Facebook", TYPE_FB_MESSENGER: "Messenger",
+  TYPE_INSTAGRAM: "Instagram", TYPE_WEBCHAT: "web chat", TYPE_LIVE_CHAT: "live chat", TYPE_GMB: "Google Business",
+  TYPE_CUSTOM_SMS: "custom SMS", TYPE_CUSTOM_PROVIDER_SMS: "custom SMS", TYPE_RCS: "RCS", TYPE_GROUP_SMS: "group SMS",
+  TYPE_TIKTOK: "TikTok",
+};
+/** GHL's message type in plain words; unknown types keep their own name so they can be added. */
+function messageTypeName(type: string): string {
+  return TYPE_NAMES[type] ?? type;
 }
 
 export function LeadsTable({ leads }: { leads: LeadToAction[] }) {

@@ -1,4 +1,4 @@
-import { daysInMonth, eachDay, localDate, todayLocal } from "./dates";
+import { addDays, daysInMonth, eachDay, localDate, todayLocal } from "./dates";
 import { buildDirections } from "./directions";
 import { ratio } from "./format";
 import type {
@@ -33,6 +33,19 @@ interface Analysis {
 type Booking = ClientReport["booking"];
 
 const hasData = (state: string) => state === "live" || state === "demo";
+
+// Campaign statuses that mean "switched on". Anything else (PAUSED, ARCHIVED, ...) is off.
+const ON_STATUSES = new Set(["ACTIVE", "IN_PROCESS", "WITH_ISSUES", "ENABLED"]);
+
+/**
+ * Running = switched on and, when recent spend is known, spent in the last few days. A campaign
+ * left on with nothing delivering (ad sets ended, ads rejected, billing) isn't running either.
+ */
+function isRunning(c: { platform: "meta" | "google"; id: string; status: string }, recent: Snapshot["recent"]): boolean {
+  if (!ON_STATUSES.has(String(c.status).toUpperCase())) return false;
+  const spent = recent?.[c.platform];
+  return spent ? (spent[c.id] ?? 0) > 0 : true;
+}
 
 /**
  * How "booked" is measured: a pipeline stage when the client has one set and it exists
@@ -186,6 +199,7 @@ function speedToLead(leads: Lead[], replies: RepliesData | undefined, now: numbe
     medianMins: median(mins),
     within5: ratio(mins.filter((m) => m <= 5).length, judged.length),
     teamTouched: ratio(judged.filter((l) => replies.byContact[l.id]?.team).length, judged.length),
+    outbound: replies.outbound ?? [],
   };
 }
 
@@ -223,6 +237,7 @@ export function buildReport(
       const ghlLeads = counts.get(c.id) ?? 0;
       campaigns.push({
         ...c,
+        running: isRunning(c, cur.recent),
         ghlLeads,
         cplBasis: basis,
         cpl: ratio(c.spend, basis === "ghl" ? ghlLeads : c.platformLeads),
@@ -230,7 +245,15 @@ export function buildReport(
       });
     }
   }
-  campaigns.sort((x, y) => y.spend - x.spend);
+  // Running campaigns first, biggest spend first.
+  campaigns.sort((x, y) => Number(y.running) - Number(x.running) || y.spend - x.spend);
+  const adsRunning = { meta: false, google: false };
+  for (const p of ["meta", "google"] as const) {
+    const spent = cur.recent?.[p];
+    // A campaign can be running without spend in this period yet (launched today).
+    adsRunning[p] = campaigns.some((c) => c.platform === p && c.running) ||
+      (spent ? Object.entries(spent).some(([id, v]) => v > 0 && !campaigns.some((c) => c.platform === p && c.id === id && !c.running)) : false);
+  }
 
   // ---- daily trend
   const today = todayLocal();
@@ -275,14 +298,20 @@ export function buildReport(
     // nobody has replied at all: those go first, then newest first
     .sort((x, y) => Number(x.firstReplyMins !== null) - Number(y.firstReplyMins !== null) || x.ageHours - y.ageHours);
 
-  // ---- live deals that have stalled: past the first stage (someone engaged), created in
-  // the last OLD_DEAL_DAYS, and no stage change for STALE_DAYS. A value alone doesn't make
+  // ---- live deals that have stalled: in play (past the first stage, or at the booked stage
+  // or later), created in the last OLD_DEAL_DAYS, and no stage change for STALE_DAYS. A value alone doesn't make
   // a deal live: many accounts put a default value on every new lead.
   const DAY = 24 * HOUR;
   const openDeals = cur.ghl.opportunities.filter((o) => o.status === "open");
   const isOld = (o: Opportunity) => now - Date.parse(o.createdAt) > OLD_DEAL_DAYS * DAY;
+  // With a "counts as booked" stage, only deals that got that far count: earlier stages are
+  // often filled automatically (e.g. "Contacted") and would bury the real deals.
+  const rule = bookingRule(client, cur);
+  const bookedPipeline = rule.mode === "stage" && rule.stageIndex != null ? norm(client.bookedStage?.pipeline) : null;
+  const inPlay = (o: Opportunity) =>
+    bookedPipeline != null ? norm(o.pipeline) === bookedPipeline && o.stageIndex >= rule.stageIndex! : o.stageIndex >= 1;
   const staleDeals: StaleDeal[] = openDeals
-    .filter((o) => o.stageIndex >= 1 && !isOld(o))
+    .filter((o) => inPlay(o) && !isOld(o))
     .map((o) => ({ ...o, daysInStage: (now - Date.parse(o.lastStageChangeAt ?? o.createdAt)) / DAY }))
     .filter((o) => o.daysInStage >= STALE_DAYS)
     .sort((x, y) => y.value - x.value || y.daysInStage - x.daysInStage);
@@ -298,14 +327,24 @@ export function buildReport(
     else if (ap.status === "new" || ap.status === "confirmed" || ap.status === "booked") pastAppointments.unmarked++;
   }
 
-  // ---- pacing: average of complete days (today is partial)
+  // ---- pacing: this month's spend so far plus the current daily rate for the days left.
+  // The rate is the last 7 complete days (today is partial); with nothing running it's zero.
+  const monthStart = today.slice(0, 8) + "01";
   const complete = daily.filter((d) => d.date < today);
-  const avgDailySpend = complete.length
-    ? complete.reduce((s, d) => s + d.metaSpend + d.googleSpend, 0) / complete.length
-    : 0;
-  const pacing = complete.length
-    ? { avgDailySpend, projectedMonth: avgDailySpend * daysInMonth(today), monthlyBudget: client.targets.monthlyBudget }
-    : null;
+  const spendOf = (d: DailyRow) => d.metaSpend + d.googleSpend;
+  const lastWeek = complete.slice(-7);
+  const anyRunning = adsRunning.meta || adsRunning.google;
+  const rate = !anyRunning ? 0 : lastWeek.length ? lastWeek.reduce((s, d) => s + spendOf(d), 0) / lastWeek.length : 0;
+  const reachesNow = range.until >= addDays(today, -1);
+  const coversMonth = range.since <= monthStart;
+  let pacing: ClientReport["pacing"] = null;
+  if (reachesNow && complete.length) {
+    const dim = daysInMonth(today);
+    const doneThisMonth = complete.filter((d) => d.date >= monthStart);
+    const spentSoFar = coversMonth ? doneThisMonth.reduce((s, d) => s + spendOf(d), 0) : null;
+    const projectedMonth = spentSoFar != null ? spentSoFar + rate * (dim - doneThisMonth.length) : rate * dim;
+    pacing = { avgDailySpend: rate, projectedMonth, spentSoFar, monthlyBudget: client.targets.monthlyBudget };
+  }
 
   const base = {
     client,
@@ -323,6 +362,7 @@ export function buildReport(
     attributionCoverage: coverage,
     unattributedLeads: a.leads.filter((l) => l.channel === "other" && l.sourceLabel === "Unknown").length,
     pacing,
+    adsRunning,
     bookingTracked: a.bookingTracked,
     booking: a.booking,
     oldOpenDeals,
