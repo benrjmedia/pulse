@@ -129,6 +129,63 @@ export function digestText(d: Digest, style: Style): string {
   return lines.join("\n");
 }
 
+/** Subject line for an email copy of the digest. */
+export function digestSubject(d: Digest): string {
+  return `Pulse · ${d.date} · ${d.fixNow ? `${d.fixNow} thing${d.fixNow === 1 ? "" : "s"} to fix now` : "nothing urgent"}`;
+}
+
+/** The digest as a simple HTML email body (inline styles, so it survives email clients and GHL). */
+export function digestHtml(d: Digest): string {
+  const h = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const grey = "color:#5f6368";
+  const item = (title: string, step?: string) =>
+    `<li style="margin:0 0 6px">${h(title)}${step ? `<br><span style="${grey}">↳ ${h(step)}</span>` : ""}</li>`;
+  const list = (items: string[]) => (items.length ? `<ul style="margin:4px 0 0;padding-left:20px">${items.join("")}</ul>` : "");
+  const out: string[] = [];
+  out.push(`<h2 style="margin:0 0 4px;font-size:18px">Pulse · ${h(d.date)}</h2>`);
+  out.push(
+    `<p style="margin:0;${grey}">${d.clients.length} client${d.clients.length === 1 ? "" : "s"} · ${
+      d.fixNow ? `${d.fixNow} thing${d.fixNow === 1 ? "" : "s"} to fix now` : "nothing urgent"
+    } · ${h(d.rangeLabel)}</p>`,
+  );
+  if (d.connections.length) {
+    out.push(`<h3 style="margin:20px 0 0;font-size:15px">⚠️ Connections</h3>`);
+    out.push(
+      list(
+        d.connections.map((c) => {
+          const who = (c.clients ?? [{ slug: c.clientSlug, name: c.clientName }]).map((x) => x.name).join(", ");
+          return item(`${c.title}: ${who}`, firstStep(c));
+        }),
+      ),
+    );
+  }
+  for (const c of d.clients) {
+    const icon = c.health === "at_risk" ? "🔴" : c.health === "attention" ? "🟠" : "✅";
+    const label = c.health === "at_risk" ? "at risk" : c.health === "attention" ? "needs attention" : "on track";
+    const name = d.url ? `<a href="${h(`${d.url}/clients/${c.slug}`)}" style="color:#1a73e8">${h(c.name)}</a>` : h(c.name);
+    out.push(`<h3 style="margin:20px 0 0;font-size:15px">${icon} ${name} <span style="font-weight:normal;${grey}">· ${label}</span></h3>`);
+    if (c.summary) {
+      out.push(
+        `<p style="margin:4px 0 0">📝 ${h(c.summary.headline)}${
+          c.summary.firstAction ? `<br><span style="${grey}">↳ ${h(c.summary.firstAction)}</span>` : ""
+        }</p>`,
+      );
+    }
+    const items: string[] = [];
+    if (c.broken.length) items.push(item(`${c.broken.join(" and ")} data missing: see Connections above`));
+    for (const f of c.fixNow) items.push(item(f.title, firstStep(f)));
+    if (c.next) items.push(item(`This week: ${c.next.title}`));
+    if (c.more > 0) items.push(`<li style="margin:0;list-style:none;${grey}"><em>+${c.more} more in Pulse</em></li>`);
+    out.push(list(items));
+  }
+  if (d.url) {
+    out.push(
+      `<p style="margin:24px 0 0"><a href="${h(d.url)}" style="display:inline-block;background:#111;color:#fff;padding:8px 14px;border-radius:6px;text-decoration:none">Open Pulse</a></p>`,
+    );
+  }
+  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;color:#111">${out.join("")}</div>`;
+}
+
 async function post(url: string, body: unknown): Promise<void> {
   const res = await fetch(url, {
     method: "POST",
@@ -160,6 +217,8 @@ export async function sendDigest(d: Digest, creds: DigestCreds): Promise<SendRes
     try {
       await post(creds.webhookUrl, {
         text: digestText(d, "whatsapp"),
+        subject: digestSubject(d),
+        html: digestHtml(d),
         slackText: digestText(d, "slack"),
         date: d.date,
         fixNow: d.fixNow,

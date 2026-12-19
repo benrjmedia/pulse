@@ -12,7 +12,7 @@ about it.
 - **Call list** of recent unbooked leads and **stuck deals** list, straight from GHL.
 - **Team to-dos**: mark a direction Done or Snooze it, and assign it to someone.
 - **Morning digest**: weekday-morning summary of every client's fix-now items, to Slack and/or
-  WhatsApp (through a Make.com or Zapier webhook).
+  WhatsApp or email (through a GHL, Make.com or Zapier webhook).
 
 It ships with three demo clients on sample data, so it runs before any keys are added.
 
@@ -147,8 +147,10 @@ client's weekly summary first and adds the headlines (see Weekly summary below).
    with each cron call; without it the route refuses to run.
 2. In **Settings › Morning digest**, add one or both:
    - a **Slack incoming webhook URL** (Slack › Apps › Incoming Webhooks › pick a channel), and/or
-   - an **other webhook** (Make.com or Zapier). It receives JSON with `text` (WhatsApp formatting),
-     `slackText`, `date`, `fixNow`, `url` and `clients`. Forward `text` to a WhatsApp group.
+   - an **other webhook** (a GHL workflow with an Inbound Webhook trigger, Make.com or Zapier). It
+     receives JSON with `text` (WhatsApp formatting), `subject` and `html` (an email-ready copy),
+     `slackText`, `date`, `fixNow`, `url` and `clients`. For an email, send `html` as the body with
+     `subject` as the subject; for WhatsApp, forward `text`.
 3. Click **Send test now**. The **Preview** page shows today's message with a "Copy for WhatsApp"
    button.
 

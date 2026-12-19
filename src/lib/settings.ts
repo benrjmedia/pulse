@@ -56,7 +56,7 @@ export const GOOGLE_FIELDS: FieldDef[] = [
 
 export const DIGEST_FIELDS: FieldDef[] = [
   { key: "slackWebhookUrl", label: "Slack webhook URL", secret: true, env: "DIGEST_SLACK_WEBHOOK_URL", optional: true, help: "Slack › Apps › Incoming Webhooks › Add to Slack, pick the channel, copy the URL." },
-  { key: "webhookUrl", label: "Other webhook (Make.com, Zapier)", secret: true, env: "DIGEST_WEBHOOK_URL", optional: true, help: "Gets the digest as JSON with a WhatsApp-ready text field. Use it to post to a WhatsApp group." },
+  { key: "webhookUrl", label: "Other webhook (GHL, Make.com, Zapier)", secret: true, env: "DIGEST_WEBHOOK_URL", optional: true, help: "Gets the digest as JSON: text for WhatsApp, subject and html for an email. A GHL workflow with an Inbound Webhook trigger can send it on." },
 ];
 
 export const AI_FIELDS: FieldDef[] = [
