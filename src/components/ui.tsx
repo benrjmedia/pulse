@@ -317,7 +317,7 @@ export function DirectionList({
               d={d}
               open={openFirst && i === 0}
               showClient={showClient}
-              footer={todos && <DirectionActions keys={keysOf(d)} owner={t?.owner} owners={owners} />}
+              footer={todos && <DirectionActions keys={keysOf(d)} owner={t?.owner} owners={owners} title={d.title} />}
             />
           ))}
         </ul>

@@ -139,6 +139,7 @@ export interface ClientValues {
   bookedStage: string;
   contactName: string;
   contactPhone: string;
+  updateEvery: string;
   cpl: string;
   monthlyBudget: string;
   bookingRate: string;
@@ -299,10 +300,21 @@ export function ClientForm({
       <fieldset className="card space-y-3 p-4">
         <legend className="sr-only">Who works the leads</legend>
         <h2 className="text-sm font-semibold">Who works the leads</h2>
-        <p className="-mt-2 text-xs text-ink-2">For the &ldquo;Bump client&rdquo; message on the client&apos;s page.</p>
+        <p className="-mt-2 text-xs text-ink-2">For the &ldquo;Bump client&rdquo; message and their regular updates.</p>
         <div className="grid gap-3 sm:grid-cols-2">
           <Input name="contactName" label="Name" value={v("contactName")} placeholder="Sarah" />
           <Input name="contactPhone" label="WhatsApp number" value={v("contactPhone")} placeholder="+353 87 123 4567" help="With the country code, so the message opens straight in their chat." />
+          <div className="space-y-1">
+            <label htmlFor="c-updateEvery" className="text-xs font-medium">
+              Send them an update
+            </label>
+            <select id="c-updateEvery" name="updateEvery" defaultValue={v("updateEvery") || "2"} className="input">
+              <option value="1">Every day</option>
+              <option value="2">Every other day</option>
+              <option value="0">Never</option>
+            </select>
+            <p className="text-xs text-ink-2">A short &ldquo;we&apos;re on it&rdquo; message. Today shows whose is due.</p>
+          </div>
         </div>
       </fieldset>
 

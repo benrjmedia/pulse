@@ -14,6 +14,10 @@ import { getTodos } from "./todos";
 import { TIMEZONE } from "./dates";
 import { readSummaries, writeAllSummaries } from "./summary";
 import type { ClientReport, Direction, RangeKey, WeeklySummary } from "./types";
+import { isThisWeek, lastOf, launchDay, type ActivityLog } from "./activity-shared";
+import { getActivity } from "./activity";
+import { todayLocal } from "./dates";
+import { updateStatus } from "./updates";
 
 export const DIGEST_RANGE: RangeKey = "30d";
 const MAX_PER_CLIENT = 3;
@@ -49,6 +53,10 @@ export interface Digest {
   clients: DigestClient[];
   /** Clients with leads from the last 7 days still waiting on them, most unanswered first. */
   bump: DigestBump[];
+  /** Clients due a "we're on it" update today. */
+  updatesDue: { slug: string; name: string }[];
+  /** On Friday: clients with ads running and no new ads marked launched this week. */
+  launch: { slug: string; name: string }[];
   url?: string;
 }
 
@@ -68,6 +76,9 @@ export function buildDigest(
   summaries: Record<string, WeeklySummary> = {},
   /** The same clients over BUMP_RANGE, for "Bump today". Leave out to skip that list. */
   week: ClientReport[] = [],
+  /** The team's activity, for client updates due and Friday launches. Leave out to skip both. */
+  activity?: ActivityLog,
+  today = todayLocal(),
 ): Digest {
   // Leave out what the team has marked done or snoozed; name whoever's on the rest.
   const all = mergeConnectionErrors(reports.flatMap((r) => r.directions))
@@ -100,8 +111,18 @@ export function buildDigest(
     .filter((b) => b.noReply > 0 || b.waiting >= 3)
     .sort((a, b) => b.noReply - a.noReply || b.waiting - a.waiting)
     .map(({ slug, name, noReply, waiting, within5 }) => ({ slug, name, noReply, waiting, within5 }));
+  const named = (r: ClientReport) => ({ slug: r.client.slug, name: r.client.name });
+  const updatesDue = activity ? reports.filter((r) => updateStatus(r.client, activity[r.client.slug], today).due).map(named) : [];
+  const launch =
+    activity && today === launchDay(today)
+      ? reports
+          .filter((r) => (r.adsRunning.meta || r.adsRunning.google) && !isThisWeek(lastOf(activity[r.client.slug], "launch")?.at ?? 0, today))
+          .map(named)
+      : [];
   return {
     date,
+    updatesDue,
+    launch,
     rangeLabel: RANGE_OPTIONS.find((o) => o.key === DIGEST_RANGE)!.label.toLowerCase(),
     fixNow: all.filter((d) => d.severity === "critical").length,
     connections,
@@ -143,6 +164,14 @@ export function digestText(d: Digest, style: Style): string {
     lines.push("", "📞 *Bump today* · leads from the last 7 days waiting on the client");
     for (const b of d.bump) lines.push(`• ${style === "slack" ? `*${link(`/clients/${b.slug}#bump`, b.name)}*` : `*${esc(b.name)}*`}: ${bumpLine(b)}`);
     if (style === "whatsapp" && d.url) lines.push(`   ↳ Open the client in Pulse and tap Bump`);
+  }
+
+  if (d.launch.length) {
+    lines.push("", `🚀 *Launch day* · new ads go live today: ${esc(d.launch.map((c) => c.name).join(", "))}`);
+  }
+  if (d.updatesDue.length) {
+    lines.push("", `💬 *Client updates due*: ${esc(d.updatesDue.map((c) => c.name).join(", "))}`);
+    lines.push(`   ↳ ${style === "slack" && d.url ? link("/today#updates", "Open Today in Pulse") : "Open Today in Pulse"} to send them`);
   }
 
   for (const c of d.clients) {
@@ -207,6 +236,15 @@ export function digestHtml(d: Digest): string {
         }),
       ),
     );
+  }
+  const todayLink = (section: "launch" | "updates") => (d.url ? `<a href="${h(`${d.url}/today#${section}`)}" style="color:#1a73e8">Open Today</a>` : "");
+  if (d.launch.length) {
+    out.push(`<h3 style="margin:20px 0 0;font-size:15px">🚀 Launch day <span style="font-weight:normal;${grey}">· new ads go live today</span></h3>`);
+    out.push(`<p style="margin:4px 0 0">${h(d.launch.map((c) => c.name).join(", "))}${d.url ? ` · ${todayLink("launch")}` : ""}</p>`);
+  }
+  if (d.updatesDue.length) {
+    out.push(`<h3 style="margin:20px 0 0;font-size:15px">💬 Client updates due</h3>`);
+    out.push(`<p style="margin:4px 0 0">${h(d.updatesDue.map((c) => c.name).join(", "))}${d.url ? ` · ${todayLink("updates")} to send them` : ""}</p>`);
   }
   for (const c of d.clients) {
     const icon = c.health === "at_risk" ? "🔴" : c.health === "attention" ? "🟠" : "✅";
@@ -314,7 +352,7 @@ export async function runDigest(
     // Only this run's summaries: a client whose summary failed doesn't get last week's.
     for (const r of summaries) if (r.ok && all[r.slug]) included[r.slug] = all[r.slug];
   }
-  const [reports, week, todos] = await Promise.all([getAllReports(DIGEST_RANGE, fresh), getAllReports(BUMP_RANGE, fresh), getTodos()]);
-  const digest = buildDigest(reports, todos, included, week);
+  const [reports, week, todos, activity] = await Promise.all([getAllReports(DIGEST_RANGE, fresh), getAllReports(BUMP_RANGE, fresh), getTodos(), getActivity()]);
+  const digest = buildDigest(reports, todos, included, week, activity);
   return { digest, results: await sendDigest(digest, creds), summaries };
 }

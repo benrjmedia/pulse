@@ -7,12 +7,12 @@ import type { TodoChange } from "@/lib/todo-shared";
 const small = "rounded-md border border-line px-2 py-1 text-xs text-ink-2 hover:bg-hover hover:text-ink disabled:opacity-50";
 const menu = "absolute left-0 z-10 mt-1 min-w-44 space-y-1 rounded-lg border border-line bg-surface p-2 shadow-lg";
 
-function useTodo(keys: string[]) {
+function useTodo(keys: string[], title?: string) {
   const [pending, start] = useTransition();
   const [error, setError] = useState<string>();
   const run = (change: TodoChange, after?: () => void) =>
     start(async () => {
-      const r = await setTodo(keys, change);
+      const r = await setTodo(keys, change, title);
       setError(r.ok ? undefined : r.message);
       if (r.ok) after?.();
     });
@@ -22,8 +22,8 @@ function useTodo(keys: string[]) {
 const dayText = (ms: number) => new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short" }).format(ms);
 
 /** Done / Snooze / Assign under an open direction. */
-export function DirectionActions({ keys, owner, owners }: { keys: string[]; owner?: string; owners: string[] }) {
-  const { pending, error, run } = useTodo(keys);
+export function DirectionActions({ keys, owner, owners, title }: { keys: string[]; owner?: string; owners: string[]; title?: string }) {
+  const { pending, error, run } = useTodo(keys, title);
   const snooze = useRef<HTMLDetailsElement>(null);
   const assign = useRef<HTMLDetailsElement>(null);
   const [name, setName] = useState(owner ?? "");

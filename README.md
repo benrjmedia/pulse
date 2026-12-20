@@ -14,6 +14,10 @@ about it.
   reply at all, and how fast the rest heard back, over the last 7 days.
 - **Bump client**: a ready-to-send WhatsApp nudge, plus a private link to the client's own lead
   report (no login) listing every lead still waiting on them, with Call and WhatsApp buttons.
+- **Today**: one page for the day. The to-do list across every client, most important first; every
+  running campaign with a call on it (pause, cut back, new ads, scale, keep…) and a link to open it
+  in Ads Manager; Friday's new-ad launches; and "we're on it" updates for clients. The overview has a
+  Today card with the same counts.
 - **Team to-dos**: mark a direction Done or Snooze it, and assign it to someone.
 - **Morning digest**: weekday-morning list of clients to bump and every client's fix-now items, by
   email or WhatsApp (through a GHL, Make.com or Zapier webhook), or Slack.
@@ -179,6 +183,7 @@ On weekdays at 07:00 UTC (7am UK winter time, 8am summer) Vercel Cron calls `/ap
 (see `vercel.json`). Hobby plans run it some time in that hour. It fetches fresh data (which also
 warms the cache for the day) and sends a **Bump today** list (clients with leads from the last 7
 days still waiting on them, most unanswered first, each linking to that client's Bump panel),
+then client updates due today and, on Fridays, clients whose new ads aren't marked launched yet,
 then each client's fix-now items, with the first step of each. On Mondays it also writes each
 client's weekly summary first and adds the headlines (see Weekly summary below).
 
@@ -188,12 +193,39 @@ client's weekly summary first and adds the headlines (see Weekly summary below).
    - a **Slack incoming webhook URL** (Slack › Apps › Incoming Webhooks › pick a channel), and/or
    - an **other webhook** (a GHL workflow with an Inbound Webhook trigger, Make.com or Zapier). It
      receives JSON with `text` (WhatsApp formatting), `subject` and `html` (an email-ready copy),
-     `slackText`, `date`, `fixNow`, `url`, `clients` and `bump`. For an email, send `html` as the body with
+     `slackText`, `date`, `fixNow`, `url`, `clients`, `bump`, `updatesDue` and `launch`. For an email, send `html` as the body with
      `subject` as the subject; for WhatsApp, forward `text`.
 3. Click **Send test now**. The **Preview** page shows today's message with a "Copy for WhatsApp"
    button.
 
 Links in the message use `APP_URL`, or the Vercel production address when that isn't set.
+
+## Today
+
+`/today` (first in the menu) is the day's work in one place. To-dos and ad calls use the last 30
+days, the same as the morning email; lead numbers in client updates use the last 7 days.
+
+- **To do**: every client's directions, most important first, without the per-campaign ones (those
+  are in the ads list). Done, Snooze and Assign work as everywhere else.
+- **Ads: make the call**: every running campaign, the ones that need action first. The call comes from
+  the same directions as the rest of Pulse (Pause, Cut back, New ads, Fix ad rank, Scale). The rest
+  are Keep (CPL at or under target), Watch (over target, not enough to act on yet) or Too early (spent
+  under 2× target CPL or fewer than 3 leads). Pulse can only read the ad accounts, so make the change
+  in Ads Manager (the link opens that campaign) or Google Ads, then click Done. Google's links can't
+  open a specific account, so the account number is shown next to the link.
+- **New ads: Friday**: launch day is Friday. Clients with ads running are listed, tired campaigns
+  (fatigue, low click-through or Meta frequency 2.5+) first. Click **Mark launched** once their new
+  ads are live; clients with no ads running are left out of the count.
+- **Client updates**: a short "we're on it" WhatsApp message per client: new leads since the last
+  update (by source), cost per lead, what the team has done (from the log below), what's next and
+  the link to their lead report if leads are waiting on them. Edit it, then **Send on WhatsApp**
+  (which marks it sent) or **Copy** and **Mark as sent**. How often is set per client in Settings ›
+  the client › Who works the leads: every day, every other day (the default) or never.
+
+**What the team has done** comes from an activity log per client: Done on a direction, Mark launched
+and updates sent. Only work a client would care about goes in their update ("Paused X, it wasn't
+bringing in leads", "New ads went live"); internal fixes like tracking or stuck deals don't. The log
+keeps the last 80 entries per client for 90 days, in Redis (`pulse:activity`) or `data/activity.json`.
 
 ## Weekly summary
 
@@ -299,6 +331,10 @@ src/lib/digest.ts         the morning digest (Slack, webhook)
 src/lib/bump.ts           the bump message and WhatsApp links
 src/lib/share.ts          signed links to each client's lead report
 src/lib/summary.ts        weekly summary: Grok / Claude / built in, storage
+src/lib/today.ts          Today page: the call on each running campaign, Ads Manager links
+src/lib/today-data.ts     everything the Today page and the overview's Today card show
+src/lib/updates.ts        client "we're on it" updates: when due, the message
+src/lib/activity.ts       what the team did per client (done, launched, update sent)
 src/app/(team)/           the team's pages, behind the login (overview, client, settings, digest)
 src/app/r/[token]/        a client's own lead report, reached by its link only
 src/components/           tiles, tables, funnel, charts (viz.tsx, Sparkline.tsx, TrendChart.tsx)

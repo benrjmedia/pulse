@@ -45,6 +45,8 @@ export interface ClientConfig {
   contactName?: string;
   /** Their WhatsApp number, with country code, to open the bump message straight in WhatsApp. */
   contactPhone?: string;
+  /** How often they get a "we're on it" update, in days: 1 = daily, 2 = every other day, 0 = never. Default 2. */
+  updateEvery?: 0 | 1 | 2;
   /** Bumped to replace the client's lead report link with a new one (the old one stops working). */
   shareVersion?: number;
 }

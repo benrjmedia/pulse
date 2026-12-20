@@ -5,6 +5,7 @@ import { CopyButton } from "@/components/CopyButton";
 import { Section, Skeleton } from "@/components/ui";
 import { getAllReports } from "@/lib/data";
 import { BUMP_RANGE, buildDigest, DIGEST_RANGE, digestText } from "@/lib/digest";
+import { getActivity } from "@/lib/activity";
 import { getSummaries } from "@/lib/summary";
 import { getTodos } from "@/lib/todos";
 
@@ -21,13 +22,14 @@ async function DigestPreview({ searchParams }: Pick<PageProps<"/digest">, "searc
   await connection();
   // Monday's version carries each client's weekly summary; the preview shows the saved ones.
   const weekly = sp.weekly === "1";
-  const [reports, week, todos, summaries] = await Promise.all([
+  const [reports, week, todos, summaries, activity] = await Promise.all([
     getAllReports(DIGEST_RANGE),
     getAllReports(BUMP_RANGE),
     getTodos(),
     weekly ? getSummaries() : {},
+    getActivity(),
   ]);
-  const digest = buildDigest(reports, todos, summaries, week);
+  const digest = buildDigest(reports, todos, summaries, week, activity);
   const text = digestText(digest, "whatsapp");
   return (
     <div className="mx-auto max-w-3xl space-y-5">

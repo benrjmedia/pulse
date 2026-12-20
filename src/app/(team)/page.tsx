@@ -10,6 +10,8 @@ import { change, money, num, pct, ratio } from "@/lib/format";
 import { byPriority, mergeConnectionErrors } from "@/lib/priorities";
 import { todoFor } from "@/lib/todo-shared";
 import { getTodos } from "@/lib/todos";
+import { getToday } from "@/lib/today-data";
+import { firstStep } from "@/lib/priorities";
 import type { ClientReport, Direction } from "@/lib/types";
 import {
   DirectionList, HealthChip, RangeTabs, RefreshLink, Section, SeverityCounts, SeverityIcon, Skeleton, StatTile,
@@ -110,6 +112,10 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/">["search
           <RangeTabs current={key} basePath="/" />
         </div>
       </div>
+
+      <Suspense fallback={<div className="h-[118px] animate-pulse rounded-xl bg-line" aria-busy="true" aria-label="Loading today" />}>
+        <TodayStrip />
+      </Suspense>
 
       {demo && (
         <p className="rounded-lg border border-line bg-surface px-4 py-2.5 text-xs text-ink-2">
@@ -328,5 +334,61 @@ function ClientCard({ r, week, range, open }: { r: ClientReport; week: ClientRep
         <SeverityCounts directions={open} />
       </div>
     </div>
+  );
+}
+
+/** The overview's Today card: what needs doing today, with a way into the Today page. */
+async function TodayStrip() {
+  const t = await getToday();
+  const fixNow = t.openTodos.filter((d) => d.severity === "critical").length;
+  const short = (date: string) => new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${date}T12:00:00Z`));
+  const items: { href: string; label: string; value: number; sub: string; tone?: "critical" | "warning" }[] = [
+    { href: "/today#todo", label: "To do", value: t.openTodos.length, sub: fixNow ? `${fixNow} to fix now` : "nothing urgent", tone: fixNow ? "critical" : undefined },
+    { href: "/today#ads", label: "Ad calls", value: t.toDecide.length, sub: `${t.calls.length} campaigns running`, tone: t.toDecide.some((x) => x.call === "pause") ? "critical" : t.toDecide.length ? "warning" : undefined },
+    { href: "/today#updates", label: "Client updates due", value: t.due.length, sub: `${t.updates.filter((u) => u.sentToday).length} sent today`, tone: t.due.length ? "warning" : undefined },
+    {
+      href: "/today#launch",
+      label: t.isFriday ? "New ads today" : t.afterFriday ? "New ads this week" : `New ads ${short(t.friday)}`,
+      value: t.toLaunch.length,
+      sub: t.toLaunch.length ? "still to launch" : "all launched",
+      tone: t.toLaunch.length && (t.isFriday || t.afterFriday) ? "warning" : undefined,
+    },
+  ];
+  const next = t.openTodos.slice(0, 3);
+  return (
+    <section className="card overflow-hidden" aria-labelledby="today-strip">
+      <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-2.5">
+        <h2 id="today-strip" className="text-sm font-semibold">
+          Today <span className="font-normal text-ink-2">· {new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${t.today}T12:00:00Z`))}</span>
+        </h2>
+        <Link href="/today" className="text-sm font-medium underline-offset-2 hover:underline">Open Today →</Link>
+      </div>
+      <div className="grid grid-cols-2 divide-line md:grid-cols-4 md:divide-x">
+        {items.map((i) => (
+          <Link key={i.href} href={i.href} className="block px-4 py-3 hover:bg-hover">
+            <div className="text-xs text-ink-2">{i.label}</div>
+            <div className="mt-0.5 flex items-center gap-1.5 text-xl font-semibold tracking-tight">
+              {i.tone && <SeverityIcon severity={i.tone} size={14} />}
+              {num(i.value)}
+            </div>
+            <div className="text-xs text-ink-2">{i.sub}</div>
+          </Link>
+        ))}
+      </div>
+      {next.length > 0 && (
+        <ol className="border-t border-line px-4 py-2 text-sm">
+          {next.map((d) => (
+            <li key={d.id + (d.clientSlug ?? "")} className="flex items-start gap-2 py-1">
+              <span className="mt-0.5 shrink-0"><SeverityIcon severity={d.severity} size={14} /></span>
+              <span className="min-w-0">
+                <span className="font-semibold">{(d.clients ?? [{ name: d.clientName }]).map((c) => c.name).join(", ")}: </span>
+                {d.title}
+                <span className="hidden text-ink-2 md:inline"> · {firstStep(d)}</span>
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
   );
 }

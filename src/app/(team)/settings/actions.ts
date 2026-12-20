@@ -129,6 +129,7 @@ export async function clientAction(_prev: FormState, fd: FormData): Promise<Form
       bookedStage,
       contactName: str("contactName") || undefined,
       contactPhone: str("contactPhone").replace(/[^\d+]/g, "") || undefined,
+      updateEvery: (["0", "1", "2"].includes(str("updateEvery")) ? Number(str("updateEvery")) : 2) as 0 | 1 | 2,
       targets,
     }),
   );

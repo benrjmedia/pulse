@@ -39,6 +39,7 @@ async function EditClient({ params }: Pick<Props, "params">) {
     ghlLocationId: c?.ghlLocationId ?? "",
     contactName: c?.contactName ?? "",
     contactPhone: c?.contactPhone ?? "",
+    updateEvery: String(c?.updateEvery ?? 2),
     bookedStage: c?.bookedStage ? JSON.stringify({ pipeline: c.bookedStage.pipeline, stage: c.bookedStage.stage }) : "",
     cpl: numText(c?.targets.cpl),
     monthlyBudget: numText(c?.targets.monthlyBudget),
