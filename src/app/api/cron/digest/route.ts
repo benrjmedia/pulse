@@ -16,11 +16,11 @@ export async function GET(request: Request) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
   const s = await loadSettings();
-  // Mondays (or ?weekly=1): Claude writes each client's weekly summary first.
+  // Mondays (or ?weekly=1): each client's weekly summary is written first.
   const weekly = isSummaryDay() || new URL(request.url).searchParams.get("weekly") === "1";
   if (!s.digest.slackWebhookUrl && !s.digest.webhookUrl) {
     const summaries = weekly ? await writeAllSummaries(true) : [];
-    return Response.json({ skipped: "No Slack or webhook URL saved in Settings › Morning digest.", summaries });
+    return Response.json({ skipped: "No webhook URL saved in Settings › Morning digest.", summaries });
   }
   // Fresh data: this also warms the cache for the team's first look of the day.
   const { digest, results, summaries } = await runDigest(s.digest, { fresh: true, weekly });

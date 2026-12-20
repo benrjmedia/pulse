@@ -1,7 +1,8 @@
 /**
- * AI weekly summary: Claude reads one client's last 7 complete days (the same numbers and
- * directions the dashboard shows) and writes a headline, what changed and what to do.
- * Written on demand from the client page, and for every client before Monday's digest.
+ * Weekly summary: one client's last 7 complete days (the same numbers and directions the
+ * dashboard shows) as a headline, what changed and what to do.
+ * Written by Grok (xAI key), Claude (Anthropic key), or with no key by Pulse itself from the
+ * numbers. Written on demand from the client page, and for every client before Monday's digest.
  * Stored as a Redis hash (one field per client), or data/summaries.json without Redis.
  */
 import "server-only";
@@ -10,12 +11,28 @@ import { betaJSONSchemaOutputFormat } from "@anthropic-ai/sdk/helpers/beta/json-
 import { cache } from "react";
 import { getAllReports, getClientReport } from "./data";
 import { addDays, todayLocal } from "./dates";
-import { errorText } from "./format";
+import { errorText, money, num, pct } from "./format";
+import { byPriority, firstStep } from "./priorities";
 import { loadSettings, type AiCreds } from "./settings";
 import { hasRedis, readJsonFile, redis, writeJsonFile } from "./store";
 import type { ClientReport, Totals, WeeklySummary } from "./types";
 
 export const SUMMARY_MODEL = "claude-opus-5-5";
+/** Stored as the summary's model when Pulse wrote it without an AI. */
+export const BUILTIN_MODEL = "pulse-built-in";
+const XAI_URL = (process.env.XAI_BASE_URL || "https://api.x.ai/v1").replace(/\/$/, "");
+/** Used only when the key can't list models. */
+const GROK_FALLBACK_MODEL = "grok-4";
+
+export type AiProvider = "grok" | "claude" | "builtin";
+/** Grok if its key is set, else Claude, else Pulse writes it itself. */
+export function aiProvider(creds: AiCreds): AiProvider {
+  return creds.grokKey ? "grok" : creds.apiKey ? "claude" : "builtin";
+}
+/** "Grok", "Claude" or "Pulse", for "Written by …". */
+export function writerName(model: string): string {
+  return /^grok/i.test(model) ? "Grok" : /^claude/i.test(model) ? "Claude" : "Pulse";
+}
 const HASH = "pulse:summaries";
 const FILE = "summaries.json";
 
@@ -179,10 +196,16 @@ function friendly(e: unknown): string {
 }
 
 export async function writeSummary(r: ClientReport, creds: AiCreds): Promise<WeeklySummary> {
-  if (!creds.apiKey) throw new Error("Add a Claude API key in Settings › Weekly summary first.");
+  const provider = aiProvider(creds);
+  if (provider === "grok") return writeWithGrok(r, creds);
+  if (provider === "builtin") return builtinSummary(r);
+  return writeWithClaude(r, creds.apiKey!);
+}
+
+async function writeWithClaude(r: ClientReport, apiKey: string): Promise<WeeklySummary> {
   let res;
   try {
-    res = await client(creds.apiKey).beta.messages.parse({
+    res = await client(apiKey).beta.messages.parse({
       model: SUMMARY_MODEL,
       max_tokens: 16000,
       // If Claude declines for policy reasons, the API retries on its recommended fallback model.
@@ -200,7 +223,12 @@ export async function writeSummary(r: ClientReport, creds: AiCreds): Promise<Wee
   if (!out || typeof out.headline !== "string" || !Array.isArray(out.changes) || !Array.isArray(out.actions)) {
     throw new Error(res.stop_reason === "max_tokens" ? "Claude's answer was cut off. Try again." : "Claude's answer wasn't in the expected shape. Try again.");
   }
-  const clean = (xs: unknown[], max: number) => xs.filter((x): x is string => typeof x === "string" && !!x.trim()).map((x) => x.trim()).slice(0, max);
+  return shaped(r, out, res.model);
+}
+
+const clean = (xs: unknown[], max: number) => xs.filter((x): x is string => typeof x === "string" && !!x.trim()).map((x) => x.trim()).slice(0, max);
+
+function shaped(r: ClientReport, out: { headline: string; changes: unknown[]; actions: unknown[] }, model: string): WeeklySummary {
   return {
     headline: out.headline.trim(),
     changes: clean(out.changes, 4),
@@ -208,8 +236,190 @@ export async function writeSummary(r: ClientReport, creds: AiCreds): Promise<Wee
     since: r.range.since,
     until: r.range.until,
     writtenAt: Date.now(),
-    model: res.model,
+    model,
   };
+}
+
+// ---------- Grok (xAI): OpenAI-style chat completions ----------
+
+async function xai<T>(path: string, key: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${XAI_URL}${path}`, {
+      method: body ? "POST" : "GET",
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(120_000),
+      cache: "no-store",
+    });
+  } catch (e) {
+    throw new Error((e as Error).name === "TimeoutError" ? "Grok took too long to answer. Try again." : `Couldn't reach Grok: ${errorText(e)}`);
+  }
+  const text = await res.text();
+  let json: unknown = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    // not JSON: keep the text for the error
+  }
+  if (!res.ok) throw new GrokError(res.status, json, text);
+  return json as T;
+}
+
+class GrokError extends Error {
+  constructor(
+    readonly status: number,
+    json: unknown,
+    text: string,
+  ) {
+    const j = json as { error?: string | { message?: string }; message?: string; code?: string } | null;
+    const raw = (typeof j?.error === "string" ? j.error : j?.error?.message) ?? j?.message ?? text.slice(0, 200);
+    let msg: string;
+    if (status === 401 || (status === 400 && /api key|apikey|incorrect key/i.test(raw))) msg = "The Grok API key was rejected. Check it in Settings › Weekly summary.";
+    else if (/credit|licen[cs]e|billing|spending limit/i.test(raw)) msg = "The Grok account has no credit left. Add some at console.x.ai › Billing, then try again.";
+    else if (status === 403) msg = `Grok refused: ${raw}. Check the key's permissions at console.x.ai.`;
+    else if (status === 404) msg = `Grok doesn't know that model. Clear "Grok model" in Settings to use the newest one. (${raw})`;
+    else if (status === 429) msg = "Grok is busy or the rate limit was hit. Try again in a minute.";
+    else msg = `Grok API error ${status}: ${raw}`;
+    super(msg);
+  }
+}
+
+/**
+ * The newest Grok text model in a list of model ids: highest version, skipping image, video,
+ * voice and coding models and "mini" ones, preferring the quicker "fast" variants. Exported for tests.
+ */
+export function pickGrokModel(ids: string[]): string | null {
+  const version = (id: string) => {
+    // grok-4.6 / grok-4-1-fast → 4.06 / 4.01; a date suffix (grok-4-0709) isn't a version.
+    const m = id.match(/^grok-(\d+)(?:[.-](\d{1,2})(?![\d]))?/i);
+    return m ? Number(m[1]) + Number(m[2] ?? 0) / 100 : -1;
+  };
+  const text = ids.filter((id) => /^grok-\d/i.test(id) && !/image|imagine|vision|video|voice|audio|tts|speech|embed|code|build/i.test(id));
+  const score = (id: string) => [version(id), /mini/i.test(id) ? 0 : 1, /fast/i.test(id) ? 1 : 0, /non-reasoning/i.test(id) ? 1 : 0, -id.length];
+  text.sort((a, b) => {
+    const x = score(a), y = score(b);
+    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return y[i] - x[i];
+    return a.localeCompare(b);
+  });
+  return text[0] ?? null;
+}
+
+const pickedModel = new Map<string, Promise<string>>();
+
+/** The model to use: the one set in Settings, else the newest the key can list (looked up once per key). */
+async function grokModel(creds: AiCreds): Promise<string> {
+  if (creds.grokModel?.trim()) return creds.grokModel.trim();
+  const key = creds.grokKey!;
+  let p = pickedModel.get(key);
+  if (!p) {
+    p = xai<{ data?: { id: string }[] }>("/models", key)
+      .then((r) => pickGrokModel((r.data ?? []).map((m) => m.id)) ?? GROK_FALLBACK_MODEL)
+      .catch((e) => {
+        if (e instanceof GrokError && (e.status === 401 || e.status === 400)) throw e; // a bad key: say so
+        return GROK_FALLBACK_MODEL; // the key may not be allowed to list models
+      });
+    pickedModel.set(key, p);
+    p.catch(() => pickedModel.delete(key));
+  }
+  return p;
+}
+
+interface ChatCompletion {
+  model?: string;
+  choices?: { finish_reason?: string; message?: { content?: string | null; refusal?: string | null } }[];
+}
+
+async function writeWithGrok(r: ClientReport, creds: AiCreds): Promise<WeeklySummary> {
+  const model = await grokModel(creds);
+  const res = await xai<ChatCompletion>("/chat/completions", creds.grokKey!, {
+    model,
+    messages: [
+      { role: "system", content: SYSTEM },
+      { role: "user", content: `Numbers for ${r.client.name}:\n\n${JSON.stringify(summaryFacts(r))}` },
+    ],
+    response_format: { type: "json_schema", json_schema: { name: "weekly_summary", schema: SCHEMA, strict: true } },
+  });
+  const choice = res.choices?.[0];
+  if (choice?.message?.refusal) throw new Error("Grok declined to write this summary. Try again, or check the client's data.");
+  let out: { headline?: unknown; changes?: unknown; actions?: unknown } | null = null;
+  try {
+    out = JSON.parse(choice?.message?.content ?? "");
+  } catch {
+    out = null;
+  }
+  if (!out || typeof out.headline !== "string" || !Array.isArray(out.changes) || !Array.isArray(out.actions)) {
+    throw new Error(choice?.finish_reason === "length" ? "Grok's answer was cut off. Try again." : "Grok's answer wasn't in the expected shape. Try again.");
+  }
+  return shaped(r, { headline: out.headline, changes: out.changes, actions: out.actions }, res.model ?? model);
+}
+
+// ---------- built in: no AI, written from the numbers and directions ----------
+
+const SOURCE_NAME = { meta: "Meta", google: "Google Ads", ghl: "GHL" } as const;
+
+/**
+ * The same three parts, without an AI: the biggest problem (or how CPL stands against target),
+ * what moved against the week before, and the first step of the top directions. Exported for tests.
+ */
+export function builtinSummary(r: ClientReport): WeeklySummary {
+  const c = r.client.currency;
+  const t = r.totals;
+  const p = r.prevTotals;
+  const target = r.client.targets.cpl;
+  const down = (["meta", "google", "ghl"] as const).filter((k) => r.sources[k].state === "error");
+  const todo = [...r.directions].filter((d) => d.severity !== "info").sort(byPriority);
+  const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+  const sentence = (s: string) => (/[.!?]$/.test(s) ? s : `${s}.`);
+
+  // ---- headline: what matters most
+  let headline: string;
+  if (down.length) headline = `${down.map((k) => SOURCE_NAME[k]).join(" and ")} data is missing this week, so the numbers are incomplete.`;
+  else if (todo[0]?.severity === "critical") headline = sentence(`Fix first: ${lower(todo[0].title)}`);
+  else if (t.cpl != null && target) {
+    headline =
+      t.cpl <= target
+        ? `On target: ${num(t.paidLeads)} paid leads at ${money(t.cpl, c)} each, against a ${money(target, c)} target.`
+        : `Leads cost ${money(t.cpl, c)}, ${pct(t.cpl / target - 1)} over the ${money(target, c)} target.`;
+  } else if (t.ghlLeads) headline = `${num(t.ghlLeads)} leads this week from ${money(t.spend, c)} of ad spend.`;
+  else headline = "No leads reached GHL this week.";
+
+  // ---- what changed: the biggest moves against the week before
+  type Move = { size: number; text: string };
+  const moves: Move[] = [];
+  const count = (label: string, now: number, before: number) => {
+    const d = now - before;
+    if (Math.abs(d) < 3 || !before || Math.abs(d / before) < 0.15) return;
+    moves.push({ size: Math.abs(d / before), text: `${label} ${d > 0 ? "rose" : "fell"} to ${num(now)} from ${num(before)} (${d > 0 ? "+" : ""}${pct(d / before)}).` });
+  };
+  const cash = (label: string, now: number | null, before: number | null, note?: (up: boolean) => string) => {
+    if (now == null || before == null || !before) return;
+    const d = (now - before) / before;
+    if (Math.abs(d) < 0.15 || Math.abs(now - before) < 1) return;
+    moves.push({ size: Math.abs(d), text: `${label} ${d > 0 ? "rose" : "fell"} to ${money(now, c)} from ${money(before, c)}${note ? note(d > 0) : ""}.` });
+  };
+  const rate = (label: string, now: number | null, before: number | null) => {
+    if (now == null || before == null) return;
+    const d = now - before;
+    if (Math.abs(d) < 0.05) return;
+    moves.push({ size: Math.abs(d) * 2, text: `${label} ${d > 0 ? "rose" : "fell"} to ${pct(now)} from ${pct(before)}.` });
+  };
+  count("Leads in GHL", t.ghlLeads, p.ghlLeads);
+  cash("Ad spend", t.spend, p.spend);
+  cash("True CPL", t.cpl, p.cpl, (up) => (target ? (up ? `, against a ${money(target, c)} target` : `: cheaper leads`) : ""));
+  if (r.bookingTracked) count("Bookings", t.booked, p.booked);
+  rate("Show rate", t.showRate, p.showRate);
+  moves.sort((a, b) => b.size - a.size);
+  const changes = moves.slice(0, 4).map((m) => m.text);
+  if (!p.ghlLeads && !p.spend) changes.push("No numbers for the week before to compare with.");
+  else if (!changes.length) changes.push(`Steady against the week before: ${num(t.ghlLeads)} leads, ${money(t.spend, c)} spent.`);
+  for (const k of down) changes.push(`${SOURCE_NAME[k]} isn't connected, so its numbers are left out. Fix it in Settings.`);
+
+  // ---- do this week: the first step of the top directions
+  const actions = todo.slice(0, 3).map((d) => `${sentence(d.title)} ${firstStep(d)}`);
+  if (!actions.length) actions.push("Nothing urgent: keep budgets as they are and check again next week.");
+
+  return { headline, changes, actions, since: r.range.since, until: r.range.until, writtenAt: Date.now(), model: BUILTIN_MODEL };
 }
 
 /** The last 7 complete days (to yesterday), so a Monday-morning summary isn't skewed by today. */
@@ -227,7 +437,6 @@ export async function writeClientSummary(slug: string): Promise<WeeklySummary> {
 /** Writes a fresh summary for every client, three at a time. Failures don't stop the rest. */
 export async function writeAllSummaries(fresh = false): Promise<{ slug: string; name: string; ok: boolean; message?: string }[]> {
   const s = await loadSettings();
-  if (!s.ai.apiKey) return [];
   const reports = await getAllReports("7d", fresh, lastCompleteDay());
   const results: { slug: string; name: string; ok: boolean; message?: string }[] = [];
   const queue = [...reports];
@@ -246,8 +455,28 @@ export async function writeAllSummaries(fresh = false): Promise<{ slug: string; 
   return results;
 }
 
-/** Settings › Test: checks the key can see the model, without spending tokens. */
-export async function testClaude(creds: AiCreds): Promise<{ ok: boolean; message: string }> {
+/** Settings › Test: checks whichever writer is set up, without spending tokens. */
+export async function testAi(creds: AiCreds): Promise<{ ok: boolean; message: string }> {
+  const provider = aiProvider(creds);
+  if (provider === "builtin") return { ok: true, message: "No key set: Pulse writes the summaries itself from the numbers. Add a Grok or Claude key for an AI-written one." };
+  if (provider === "claude") return testClaude(creds);
+  try {
+    const list = await xai<{ data?: { id: string }[] }>("/models", creds.grokKey!).catch((e) => {
+      if (e instanceof GrokError && (e.status === 403 || e.status === 404)) return null; // the key may not be allowed to list models
+      throw e;
+    });
+    const ids = (list?.data ?? []).map((m) => m.id);
+    const model = creds.grokModel?.trim() || pickGrokModel(ids) || GROK_FALLBACK_MODEL;
+    if (creds.grokModel?.trim() && ids.length && !ids.includes(model)) {
+      return { ok: false, message: `The key works, but "${model}" isn't one of its models. Clear "Grok model" to use the newest.` };
+    }
+    return { ok: true, message: `Connected. ${model} will write the summaries.` };
+  } catch (e) {
+    return { ok: false, message: errorText(e) };
+  }
+}
+
+async function testClaude(creds: AiCreds): Promise<{ ok: boolean; message: string }> {
   if (!creds.apiKey) return { ok: false, message: "Paste a Claude API key first." };
   try {
     const m = await client(creds.apiKey).models.retrieve(SUMMARY_MODEL);

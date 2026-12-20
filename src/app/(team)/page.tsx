@@ -30,7 +30,9 @@ function sumMoney(reports: ClientReport[], f: (r: ClientReport) => number): stri
     const c = r.client.currency ?? "GBP";
     by.set(c, (by.get(c) ?? 0) + f(r));
   }
-  return [...by].map(([c, v]) => money(v, c)).join(" + ");
+  // A currency with nothing in it (a client not connected yet) would only add "+ €0".
+  const parts = [...by].filter(([, v]) => v !== 0);
+  return (parts.length ? parts : [...by].slice(0, 1)).map(([c, v]) => money(v, c)).join(" + ");
 }
 
 async function Overview({ searchParams }: { searchParams: PageProps<"/">["searchParams"] }) {
@@ -85,9 +87,13 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/">["search
   // Who's working their leads: always the last 7 days, most leads left without a reply first.
   const week = key === "7d" ? reports : await getAllReports("7d", sp.fresh === "1");
   const weekBySlug = new Map(week.map((r) => [r.client.slug, r]));
+  // Clients without GHL can't be measured: one line for them, not a row of zeros each.
+  const measured = (r: ClientReport) => !!r.speed || r.sources.ghl.state === "live" || r.sources.ghl.state === "demo";
   const handling = week
+    .filter(measured)
     .map((r) => ({ r, w: leadWork(r) }))
     .sort((a, b) => b.w.noReply - a.w.noReply || b.w.waiting - a.w.waiting);
+  const unmeasured = week.filter((r) => !measured(r));
 
   return (
     <div className="space-y-5" data-range={key} data-range-content="">
@@ -164,23 +170,27 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/">["search
               <div className="hidden flex-col gap-1 md:flex">
                 <span className="text-xs text-ink-2">In 5 min</span>
                 <span className="inline-flex items-center gap-1 text-sm font-semibold">
-                  {w.within5 != null && within5Tone(w.within5) !== "neutral" && <SeverityIcon severity={within5Tone(w.within5) as "good" | "warning" | "critical"} size={12} />}
+                  <ToneIcon tone={within5Tone(w.within5)} />
                   {pct(w.within5)}
                 </span>
               </div>
-              {r.speed || r.sources.ghl.state === "live" || r.sources.ghl.state === "demo" ? (
-                <Link
-                  href={`/clients/${r.client.slug}?range=${key}#bump`}
-                  className={`btn justify-self-end ${w.waiting ? "" : "text-ink-2"}`}
-                >
-                  {w.waiting ? `Bump · ${w.waiting}` : "Say well done"}
-                </Link>
-              ) : (
-                <span />
-              )}
+              <Link href={`/clients/${r.client.slug}?range=${key}#bump`} className={`btn justify-self-end ${w.waiting ? "" : "text-ink-2"}`}>
+                {w.waiting ? `Bump · ${w.waiting}` : "Say well done"}
+              </Link>
             </li>
           ))}
         </ul>
+        {!handling.length && <p className="px-4 py-4 text-sm text-ink-2">Connect GHL for a client to see how fast their leads get a reply.</p>}
+        {unmeasured.length > 0 && (
+          <p className="border-t border-line px-4 py-2.5 text-xs text-ink-2">
+            Not measured: {unmeasured.map((r) => r.client.name).join(", ")}. Their GHL isn&apos;t connected
+            {unmeasured.some((r) => r.sources.ghl.state === "error") ? " or is failing" : ""}:{" "}
+            <Link href="/settings" className="underline underline-offset-2 hover:text-ink">
+              check Settings
+            </Link>
+            .
+          </p>
+        )}
       </Section>
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">

@@ -74,7 +74,7 @@ async function SettingsView({ searchParams }: { searchParams: PageProps<"/settin
 
       <Section
         title="Morning digest"
-        sub="Each client's fix-now items, sent on weekdays at about 7am (UK time)."
+        sub="Clients to bump and each client's fix-now items, sent on weekdays at about 7am (UK time)."
         right={
           <Link href="/digest" className="btn whitespace-nowrap">
             Preview
@@ -85,12 +85,13 @@ async function SettingsView({ searchParams }: { searchParams: PageProps<"/settin
           <CredentialsForm section="digest" fields={o.digest} testLabel="Send test now" />
           <div className="space-y-2 p-4 text-[13px] text-ink-2">
             <p>
-              <strong className="text-ink">Slack:</strong> posts to the channel the webhook was made for.
+              <strong className="text-ink">Email (through GHL):</strong> in your own sub-account, make a workflow with an Inbound
+              Webhook trigger and paste its URL here. Add a Send Email action with the webhook&apos;s <code>subject</code> as the
+              subject and <code>html</code> as the body.
             </p>
             <p>
-              <strong className="text-ink">WhatsApp:</strong> in Make.com, start a scenario with a Custom webhook, paste its
-              URL here, then send the <code>text</code> field to your WhatsApp group (e.g. through GHL or WhatsApp Business).
-              Or copy it from the Preview page.
+              <strong className="text-ink">WhatsApp:</strong> the same workflow can send the <code>text</code> field instead
+              (e.g. through WAGHL). Or copy it from the Preview page.
             </p>
             <p className="flex items-start gap-2">
               <Dot on={cronReady} />
@@ -110,7 +111,7 @@ async function SettingsView({ searchParams }: { searchParams: PageProps<"/settin
       </Section>
 
       <div id="weekly-summary" className="scroll-mt-6">
-        <Section title="Weekly summary" sub="Claude reads each client's last 7 days and writes what changed and what to do this week.">
+        <Section title="Weekly summary" sub="Each client's last 7 days: what changed and what to do this week. Works with no key; a Grok or Claude key makes it AI-written.">
           <div className="grid gap-x-5 md:grid-cols-2">
             <CredentialsForm section="ai" fields={o.ai} />
             <div className="space-y-2 p-4 text-[13px] text-ink-2">
@@ -119,11 +120,15 @@ async function SettingsView({ searchParams }: { searchParams: PageProps<"/settin
                 button. Every Monday the digest writes a fresh one for every client and adds the headlines.
               </p>
               <p>
-                <strong className="text-ink">Getting a key:</strong> sign in at platform.claude.com, add billing, then API keys ›
-                Create key. Each summary costs a few cents.
+                <strong className="text-ink">No key:</strong> Pulse writes it itself: the biggest problem, what moved against the week
+                before, and the first step of the top directions. Free, but it can&apos;t explain why things changed.
               </p>
               <p>
-                <strong className="text-ink">What Claude sees:</strong> the client&apos;s numbers, campaigns and directions from this
+                <strong className="text-ink">Grok:</strong> sign in at console.x.ai (no X Premium or SuperGrok needed, those don&apos;t
+                include the API), add a few dollars of credit under Billing, then API Keys › Create. Each summary costs cents.
+              </p>
+              <p>
+                <strong className="text-ink">What the AI sees:</strong> the client&apos;s numbers, campaigns and directions from this
                 dashboard. No lead names, phone numbers or emails.
               </p>
             </div>

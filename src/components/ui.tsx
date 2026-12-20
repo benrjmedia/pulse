@@ -186,15 +186,18 @@ export function Section({
   children,
   right,
   className = "",
+  id,
 }: {
   title: string;
   sub?: React.ReactNode;
   children: React.ReactNode;
   right?: React.ReactNode;
   className?: string;
+  /** Anchor for the page's jump bar. */
+  id?: string;
 }) {
   return (
-    <section className={`card relative overflow-hidden ${className}`}>
+    <section id={id} className={`card relative scroll-mt-16 overflow-hidden ${className}`}>
       <div className="flex items-start justify-between gap-4 border-b border-line px-4 py-3">
         <div>
           <h2 className="text-sm font-semibold">{title}</h2>
@@ -375,5 +378,25 @@ export function Skeleton() {
       <div className="h-72 rounded-xl bg-line" />
       <div className="h-72 rounded-xl bg-line" />
     </div>
+  );
+}
+
+/** Sticky row of links to a long page's sections, so nothing is more than one tap away. */
+export function JumpBar({ items }: { items: { id: string; label: string; count?: number; bad?: boolean }[] }) {
+  return (
+    <nav aria-label="On this page" className="sticky top-0 z-20 -mx-6 border-b border-line bg-page/90 px-6 py-2 backdrop-blur">
+      <ul className="flex gap-1 overflow-x-auto text-sm">
+        {items.map((it) => (
+          <li key={it.id} className="shrink-0">
+            <a href={`#${it.id}`} className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-ink-2 hover:bg-hover hover:text-ink">
+              {it.label}
+              {it.count != null && it.count > 0 && (
+                <span className={`tabular rounded-full px-1.5 text-xs font-medium ${it.bad ? "bg-critical text-white" : "bg-hover text-ink"}`}>{it.count}</span>
+              )}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </nav>
   );
 }

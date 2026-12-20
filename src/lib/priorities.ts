@@ -32,3 +32,9 @@ export function byPriority(a: Direction, b: Direction): number {
     (b.impact ?? 0) - (a.impact ?? 0)
   );
 }
+
+/** First sentence of the action, reworded to make sense outside the page (digest, summary). */
+export function firstStep(d: Direction): string {
+  const sentence = d.action.match(/^.*?[.!?](\s|$)/)?.[0].trim() ?? d.action;
+  return sentence.replace(/\b(the )?(call|stale) list below\b/i, "the $2 list in Pulse").replace(/\bbelow\b/g, "in Pulse");
+}

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { ClientNav } from "@/components/ClientNav";
+import { ThemeSwitch } from "@/components/ThemeSwitch";
 
 /** The team's pages: Pulse's menu, behind the team login. */
 export default function TeamLayout({ children }: { children: React.ReactNode }) {
@@ -30,6 +31,7 @@ export default function TeamLayout({ children }: { children: React.ReactNode }) 
             </svg>
             Settings
           </Link>
+          <ThemeSwitch />
         </div>
       </header>
       <main className="mx-auto w-full max-w-7xl flex-1 px-6 py-6">{children}</main>

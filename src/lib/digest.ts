@@ -7,7 +7,7 @@ import { getAllReports } from "./data";
 import { RANGE_OPTIONS } from "./dates";
 import { leadWork } from "./bump";
 import { errorText } from "./format";
-import { byPriority, mergeConnectionErrors } from "./priorities";
+import { byPriority, firstStep, mergeConnectionErrors } from "./priorities";
 import type { DigestCreds } from "./settings";
 import { todoFor, type Todos } from "./todo-shared";
 import { getTodos } from "./todos";
@@ -28,7 +28,7 @@ export interface DigestClient {
   /** Platforms whose connection is failing for this client (listed under Connections). */
   broken: string[];
   more: number;
-  /** Monday only: Claude's headline for the week and the first thing to do. */
+  /** Monday only: the summary's headline for the week and the first thing to do. */
   summary?: { headline: string; firstAction?: string };
 }
 
@@ -121,11 +121,6 @@ function bumpLine(b: DigestBump): string {
 }
 
 /** First sentence of the action, reworded to make sense outside the page. */
-function firstStep(d: Direction): string {
-  const sentence = d.action.match(/^.*?[.!?](\s|$)/)?.[0].trim() ?? d.action;
-  return sentence.replace(/\b(the )?(call|stale) list below\b/i, "the $2 list in Pulse").replace(/\bbelow\b/g, "in Pulse");
-}
-
 type Style = "whatsapp" | "slack";
 
 export function digestText(d: Digest, style: Style): string {
@@ -304,7 +299,7 @@ export function isSummaryDay(now = new Date()): boolean {
 
 /**
  * Build from fresh data and send. Used by the cron and by "Send test".
- * With `weekly`, Claude first writes a new summary for every client and the headlines go in.
+ * With `weekly`, a new summary is written for every client first and the headlines go in.
  */
 export async function runDigest(
   creds: DigestCreds,

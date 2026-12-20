@@ -6,7 +6,7 @@ import { runDigest } from "@/lib/digest";
 import {
   deleteClient, FIELDS, loadSettings, saveClient, saveSection, SECTIONS, slugify, type Section,
 } from "@/lib/settings";
-import { testClaude } from "@/lib/summary";
+import { testAi } from "@/lib/summary";
 import { testClient, testGoogle, testMeta, type TestResult } from "@/lib/testers";
 import type { ClientConfig } from "@/lib/types";
 
@@ -39,11 +39,11 @@ export async function connectionAction(_prev: FormState, fd: FormData): Promise<
     const merged = { ...current };
     for (const [k, v] of Object.entries(values)) if (v) merged[k] = v;
     if (section === "digest") {
-      if (!merged.slackWebhookUrl && !merged.webhookUrl) return { ok: false, message: "Add a Slack or webhook URL first.", at: Date.now() };
+      if (!merged.slackWebhookUrl && !merged.webhookUrl) return { ok: false, message: "Add a webhook URL first.", at: Date.now() };
       const { results } = await runDigest(merged);
       return { ok: results.every((r) => r.ok), results, at: Date.now() };
     }
-    const r = section === "meta" ? await testMeta(merged) : section === "ai" ? await testClaude(merged) : await testGoogle(merged);
+    const r = section === "meta" ? await testMeta(merged) : section === "ai" ? await testAi(merged) : await testGoogle(merged);
     return { ok: r.ok, message: r.message, at: Date.now() };
   }
 

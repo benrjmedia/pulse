@@ -27,7 +27,12 @@ export interface DigestCreds {
 }
 
 export interface AiCreds {
+  /** Claude (Anthropic) key. */
   apiKey?: string;
+  /** Grok (xAI) key. */
+  grokKey?: string;
+  /** Grok model id; blank = the newest one the key can use. */
+  grokModel?: string;
 }
 
 export interface FieldDef {
@@ -55,12 +60,15 @@ export const GOOGLE_FIELDS: FieldDef[] = [
 ];
 
 export const DIGEST_FIELDS: FieldDef[] = [
-  { key: "slackWebhookUrl", label: "Slack webhook URL", secret: true, env: "DIGEST_SLACK_WEBHOOK_URL", optional: true, help: "Slack › Apps › Incoming Webhooks › Add to Slack, pick the channel, copy the URL." },
-  { key: "webhookUrl", label: "Other webhook (GHL, Make.com, Zapier)", secret: true, env: "DIGEST_WEBHOOK_URL", optional: true, help: "Gets the digest as JSON: text for WhatsApp, subject and html for an email. A GHL workflow with an Inbound Webhook trigger can send it on." },
+  { key: "webhookUrl", label: "Webhook (GHL, Make.com, Zapier)", secret: true, env: "DIGEST_WEBHOOK_URL", optional: true, help: "Gets the digest as JSON: subject and html for an email, text for WhatsApp. A GHL workflow with an Inbound Webhook trigger sends it on." },
+  { key: "slackWebhookUrl", label: "Slack webhook URL", secret: true, env: "DIGEST_SLACK_WEBHOOK_URL", optional: true, help: "Only if you use Slack: Apps › Incoming Webhooks › Add to Slack, pick the channel, copy the URL." },
 ];
 
+// No key at all is fine: Pulse then writes the summary itself from the numbers (see summary.ts).
 export const AI_FIELDS: FieldDef[] = [
-  { key: "apiKey", label: "Claude API key", secret: true, env: "ANTHROPIC_API_KEY", help: "platform.claude.com › API keys › Create key. Billed per summary, a few cents each." },
+  { key: "grokKey", label: "Grok (xAI) API key", secret: true, env: "XAI_API_KEY", optional: true, help: "console.x.ai › API Keys › Create API key. Pay as you go: add a few dollars of credit under Billing first." },
+  { key: "grokModel", label: "Grok model", secret: false, env: "XAI_MODEL", optional: true, help: "Blank = the newest Grok model the key can use" },
+  { key: "apiKey", label: "Claude API key", secret: true, env: "ANTHROPIC_API_KEY", optional: true, help: "Or Claude instead: platform.claude.com › API keys. If both keys are set, Grok writes." },
 ];
 
 export type Section = "meta" | "google" | "digest" | "ai";

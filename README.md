@@ -15,8 +15,12 @@ about it.
 - **Bump client**: a ready-to-send WhatsApp nudge, plus a private link to the client's own lead
   report (no login) listing every lead still waiting on them, with Call and WhatsApp buttons.
 - **Team to-dos**: mark a direction Done or Snooze it, and assign it to someone.
-- **Morning digest**: weekday-morning summary of every client's fix-now items, to Slack and/or
-  WhatsApp or email (through a GHL, Make.com or Zapier webhook).
+- **Morning digest**: weekday-morning list of clients to bump and every client's fix-now items, by
+  email or WhatsApp (through a GHL, Make.com or Zapier webhook), or Slack.
+- **Weekly summary**: what changed and what to do, written by Grok or Claude with a key, or by
+  Pulse itself without one.
+- **Light or dark**: the switch in the header (sun, moon, screen) picks a theme or follows the
+  device. It's remembered per browser and applied before the page paints.
 
 It ships with three demo clients on sample data, so it runs before any keys are added.
 
@@ -191,25 +195,35 @@ client's weekly summary first and adds the headlines (see Weekly summary below).
 
 Links in the message use `APP_URL`, or the Vercel production address when that isn't set.
 
-## Weekly summary (Claude)
+## Weekly summary
 
-Claude reads one client's last 7 complete days (to yesterday) and writes a one-line headline,
-2–4 bullets on what changed against the week before, and 2–3 things to do this week. It sits at
-the top of each client page.
+One client's last 7 complete days (to yesterday): a one-line headline, 2–4 bullets on what
+changed against the week before, and 2–3 things to do this week. It sits at the top of each client
+page. Who writes it depends on the keys in **Settings › Weekly summary**:
 
-1. Get an API key: sign in at platform.claude.com, add billing, then **API keys › Create key**.
-2. Paste it into **Settings › Weekly summary**, **Save**, then **Test connection** (this only checks
-   the key; it costs nothing).
-3. On a client page click **Write summary**. It takes 10–40 seconds. **Rewrite** makes a new one.
-4. Every Monday the digest cron writes a fresh summary for every client first, then puts each
+- **No key:** Pulse writes it itself from the numbers: the biggest problem (or CPL against
+  target), the biggest moves against the week before, and the first step of the top directions.
+  Free and instant, but it can't explain why something changed.
+- **Grok (xAI key):** create a key at console.x.ai (API Keys › Create) after adding a little credit
+  under Billing. X Premium and SuperGrok don't include the API. Pulse uses the newest Grok text
+  model the key can list (preferring the quicker "fast" variants), or the one in **Grok model**.
+  Calls go to `https://api.x.ai/v1/chat/completions` with a JSON schema, so the answer always has
+  the same three parts. `XAI_BASE_URL` overrides the address (used by the tests).
+- **Claude (Anthropic key):** platform.claude.com › API keys. If both keys are set, Grok writes.
+
+1. Optionally paste a key, **Save**, then **Test connection** (this only checks the key; it costs
+   nothing).
+2. On a client page click **Write summary**. With an AI it takes 10–40 seconds. **Rewrite** makes a
+   new one.
+3. Every Monday the digest cron writes a fresh summary for every client first, then puts each
    headline and its first action in the digest. The digest Preview has a "Monday" tab to see it.
    On Mondays summaries are written even if no digest URL is set yet.
 
 Details:
 
-- Model: `claude-opus-5-5` at medium effort, with structured output so the answer always has the
-  same three parts. Server-side fallback is on (`fallbacks: "default"`): if Claude declines for a
-  policy reason, the API retries on Anthropic's recommended fallback model in the same call.
+- Claude: `claude-opus-5-5` at medium effort, with structured output. Server-side fallback is on
+  (`fallbacks: "default"`): if Claude declines for a policy reason, the API retries on Anthropic's
+  recommended fallback model in the same call.
 - What's sent: the same totals, channels, top 12 campaigns, pacing, speed to lead, pipeline counts
   and directions the page shows. No lead names, phone numbers or emails.
 - Cost: a few cents per summary. The Monday run is one call per client.
@@ -284,7 +298,7 @@ src/lib/todos.ts          Done / Snooze / Assign on directions
 src/lib/digest.ts         the morning digest (Slack, webhook)
 src/lib/bump.ts           the bump message and WhatsApp links
 src/lib/share.ts          signed links to each client's lead report
-src/lib/summary.ts        Claude's weekly summary: prompt, call, storage
+src/lib/summary.ts        weekly summary: Grok / Claude / built in, storage
 src/app/(team)/           the team's pages, behind the login (overview, client, settings, digest)
 src/app/r/[token]/        a client's own lead report, reached by its link only
 src/components/           tiles, tables, funnel, charts (viz.tsx, Sparkline.tsx, TrendChart.tsx)

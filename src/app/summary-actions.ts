@@ -5,7 +5,7 @@ import { writeClientSummary } from "@/lib/summary";
 
 const SLUG = /^[a-z0-9-]{1,64}$/;
 
-/** Writes this client's weekly summary with Claude. Takes 10–40 seconds. */
+/** Writes this client's weekly summary (Grok, Claude or built in). An AI takes 10–40 seconds. */
 export async function writeSummaryAction(slug: string): Promise<{ ok: boolean; message?: string }> {
   if (typeof slug !== "string" || !SLUG.test(slug)) return { ok: false, message: "Unknown client." };
   if (process.env.NODE_ENV === "production" && !process.env.DASHBOARD_PASSWORD && process.env.ALLOW_OPEN_SETTINGS !== "true") {
