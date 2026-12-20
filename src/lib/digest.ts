@@ -5,6 +5,7 @@
 import "server-only";
 import { getAllReports } from "./data";
 import { RANGE_OPTIONS } from "./dates";
+import { leadWork } from "./bump";
 import { errorText } from "./format";
 import { byPriority, mergeConnectionErrors } from "./priorities";
 import type { DigestCreds } from "./settings";
@@ -31,12 +32,23 @@ export interface DigestClient {
   summary?: { headline: string; firstAction?: string };
 }
 
+/** A client whose leads are waiting on them: the team should bump them today. */
+export interface DigestBump {
+  slug: string;
+  name: string;
+  noReply: number;
+  waiting: number;
+  within5: number | null;
+}
+
 export interface Digest {
   date: string;
   rangeLabel: string;
   fixNow: number;
   connections: Direction[];
   clients: DigestClient[];
+  /** Clients with leads from the last 7 days still waiting on them, most unanswered first. */
+  bump: DigestBump[];
   url?: string;
 }
 
@@ -47,7 +59,16 @@ export function appUrl(): string | undefined {
 
 const HEALTH_ORDER = { at_risk: 0, attention: 1, on_track: 2 } as const;
 
-export function buildDigest(reports: ClientReport[], todos: Todos = {}, summaries: Record<string, WeeklySummary> = {}): Digest {
+/** Lead handling is judged on the last 7 days, whatever range the rest of the digest covers. */
+export const BUMP_RANGE = "7d";
+
+export function buildDigest(
+  reports: ClientReport[],
+  todos: Todos = {},
+  summaries: Record<string, WeeklySummary> = {},
+  /** The same clients over BUMP_RANGE, for "Bump today". Leave out to skip that list. */
+  week: ClientReport[] = [],
+): Digest {
   // Leave out what the team has marked done or snoozed; name whoever's on the rest.
   const all = mergeConnectionErrors(reports.flatMap((r) => r.directions))
     .map((d) => ({ d, t: todoFor(todos, d) }))
@@ -74,14 +95,29 @@ export function buildDigest(reports: ClientReport[], todos: Todos = {}, summarie
     })
     .sort((a, b) => HEALTH_ORDER[a.health] - HEALTH_ORDER[b.health] || b.fixNow.length - a.fixNow.length);
   const date = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: TIMEZONE }).format(new Date());
+  const bump: DigestBump[] = week
+    .map((r) => ({ slug: r.client.slug, name: r.client.name, ...leadWork(r) }))
+    .filter((b) => b.noReply > 0 || b.waiting >= 3)
+    .sort((a, b) => b.noReply - a.noReply || b.waiting - a.waiting)
+    .map(({ slug, name, noReply, waiting, within5 }) => ({ slug, name, noReply, waiting, within5 }));
   return {
     date,
     rangeLabel: RANGE_OPTIONS.find((o) => o.key === DIGEST_RANGE)!.label.toLowerCase(),
     fixNow: all.filter((d) => d.severity === "critical").length,
     connections,
     clients,
+    bump,
     url: appUrl(),
   };
+}
+
+/** "13 with no reply, 18 waiting for a call" */
+function bumpLine(b: DigestBump): string {
+  const parts: string[] = [];
+  if (b.noReply) parts.push(`${b.noReply} with no reply`);
+  parts.push(`${b.waiting} waiting for a call`);
+  if (b.within5 != null && b.within5 < 0.5) parts.push(`${Math.round(b.within5 * 100)}% answered in 5 min`);
+  return parts.join(", ");
 }
 
 /** First sentence of the action, reworded to make sense outside the page. */
@@ -108,6 +144,12 @@ export function digestText(d: Digest, style: Style): string {
     }
   }
 
+  if (d.bump.length) {
+    lines.push("", "📞 *Bump today* · leads from the last 7 days waiting on the client");
+    for (const b of d.bump) lines.push(`• ${style === "slack" ? `*${link(`/clients/${b.slug}#bump`, b.name)}*` : `*${esc(b.name)}*`}: ${bumpLine(b)}`);
+    if (style === "whatsapp" && d.url) lines.push(`   ↳ Open the client in Pulse and tap Bump`);
+  }
+
   for (const c of d.clients) {
     const icon = c.health === "at_risk" ? "🔴" : c.health === "attention" ? "🟠" : "✅";
     const label = c.health === "at_risk" ? "at risk" : c.health === "attention" ? "needs attention" : "on track";
@@ -131,7 +173,8 @@ export function digestText(d: Digest, style: Style): string {
 
 /** Subject line for an email copy of the digest. */
 export function digestSubject(d: Digest): string {
-  return `Pulse · ${d.date} · ${d.fixNow ? `${d.fixNow} thing${d.fixNow === 1 ? "" : "s"} to fix now` : "nothing urgent"}`;
+  const bump = d.bump.length ? ` · ${d.bump.length} client${d.bump.length === 1 ? "" : "s"} to bump` : "";
+  return `Pulse · ${d.date} · ${d.fixNow ? `${d.fixNow} thing${d.fixNow === 1 ? "" : "s"} to fix now` : "nothing urgent"}${bump}`;
 }
 
 /** The digest as a simple HTML email body (inline styles, so it survives email clients and GHL). */
@@ -155,6 +198,17 @@ export function digestHtml(d: Digest): string {
         d.connections.map((c) => {
           const who = (c.clients ?? [{ slug: c.clientSlug, name: c.clientName }]).map((x) => x.name).join(", ");
           return item(`${c.title}: ${who}`, firstStep(c));
+        }),
+      ),
+    );
+  }
+  if (d.bump.length) {
+    out.push(`<h3 style="margin:20px 0 0;font-size:15px">📞 Bump today <span style="font-weight:normal;${grey}">· leads from the last 7 days waiting on the client</span></h3>`);
+    out.push(
+      list(
+        d.bump.map((b) => {
+          const name = d.url ? `<a href="${h(`${d.url}/clients/${b.slug}#bump`)}" style="color:#1a73e8;font-weight:bold">${h(b.name)}</a>` : `<b>${h(b.name)}</b>`;
+          return `<li style="margin:0 0 6px">${name}: ${h(bumpLine(b))}</li>`;
         }),
       ),
     );
@@ -226,6 +280,7 @@ export async function sendDigest(d: Digest, creds: DigestCreds): Promise<SendRes
         clients: d.clients.map((c) => ({
           name: c.name, health: c.health, fixNow: c.fixNow.map((f) => f.title), summary: c.summary, url: d.url && `${d.url}/clients/${c.slug}`,
         })),
+        bump: d.bump.map((b) => ({ ...b, url: d.url && `${d.url}/clients/${b.slug}#bump` })),
       });
       out.push({ label: "Webhook", ok: true, message: "Sent." });
     } catch (e) {
@@ -264,7 +319,7 @@ export async function runDigest(
     // Only this run's summaries: a client whose summary failed doesn't get last week's.
     for (const r of summaries) if (r.ok && all[r.slug]) included[r.slug] = all[r.slug];
   }
-  const reports = await getAllReports(DIGEST_RANGE, fresh);
-  const digest = buildDigest(reports, await getTodos(), included);
+  const [reports, week, todos] = await Promise.all([getAllReports(DIGEST_RANGE, fresh), getAllReports(BUMP_RANGE, fresh), getTodos()]);
+  const digest = buildDigest(reports, todos, included, week);
   return { digest, results: await sendDigest(digest, creds), summaries };
 }

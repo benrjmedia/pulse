@@ -151,8 +151,10 @@ out of the fix-now count and the digest. State is kept in Redis (`pulse:todos`),
 ## Lead handling and bumping clients
 
 "Who's working their leads?" on the overview ranks clients by leads left with no reply. Each
-client's page has the same numbers (always the last 7 days, whatever range is picked) and a
-**Bump** panel:
+client's page has the same numbers and a **Bump** panel. Lead handling (the call list, reply
+speed, "Bump today" in the digest and the lead directions) always covers the same days as "Last 7
+days": today and the 6 days before, whatever range is picked, so every place gives the same
+numbers.
 
 - **The message** is written from the numbers: how many leads came in, how many got no reply,
   the share answered within 5 minutes, and stuck deals. Edit it if you like, then **Send on
@@ -171,7 +173,9 @@ client's page has the same numbers (always the last 7 days, whatever range is pi
 
 On weekdays at 07:00 UTC (7am UK winter time, 8am summer) Vercel Cron calls `/api/cron/digest`
 (see `vercel.json`). Hobby plans run it some time in that hour. It fetches fresh data (which also
-warms the cache for the day) and sends each client's fix-now items, with the first step of each. On Mondays it also writes each
+warms the cache for the day) and sends a **Bump today** list (clients with leads from the last 7
+days still waiting on them, most unanswered first, each linking to that client's Bump panel),
+then each client's fix-now items, with the first step of each. On Mondays it also writes each
 client's weekly summary first and adds the headlines (see Weekly summary below).
 
 1. Add `CRON_SECRET` (any long random string) to the Vercel project and redeploy. Vercel sends it
@@ -180,7 +184,7 @@ client's weekly summary first and adds the headlines (see Weekly summary below).
    - a **Slack incoming webhook URL** (Slack › Apps › Incoming Webhooks › pick a channel), and/or
    - an **other webhook** (a GHL workflow with an Inbound Webhook trigger, Make.com or Zapier). It
      receives JSON with `text` (WhatsApp formatting), `subject` and `html` (an email-ready copy),
-     `slackText`, `date`, `fixNow`, `url` and `clients`. For an email, send `html` as the body with
+     `slackText`, `date`, `fixNow`, `url`, `clients` and `bump`. For an email, send `html` as the body with
      `subject` as the subject; for WhatsApp, forward `text`.
 3. Click **Send test now**. The **Preview** page shows today's message with a "Copy for WhatsApp"
    button.

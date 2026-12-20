@@ -228,7 +228,7 @@ export function buildDirections(r: ReportBase): Direction[] {
         id: "no-reply",
         severity: sp.noReply >= 3 || share >= 0.2 ? "critical" : "warning",
         area: "Sales",
-        title: `${sp.noReply} of ${sp.leads} recent leads never got a reply`,
+        title: `${sp.noReply} of ${sp.leads} leads from the last 7 days never got a reply`,
         why: `No SMS, WhatsApp, call or DM from GHL since they came in: ${pct(share)} of leads since ${shortDate(sp.since)}. Paid leads that nobody answers are pure waste.`,
         action: "Call the leads marked \"No reply\" in the list below today. Then check why they were missed: is the AI agent or the new-lead workflow switched on for every form and channel, and is the WhatsApp/SMS number connected?",
         impact: sp.noReply * target * (30 / 7),

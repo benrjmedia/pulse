@@ -1,4 +1,4 @@
-import { num, pct } from "@/lib/format";
+import { mins as minsText, num, pct } from "@/lib/format";
 import type { ReplyBucket, SpeedToLead } from "@/lib/types";
 import { SeverityIcon } from "./ui";
 
@@ -31,6 +31,11 @@ export function Meter({ value, tone = "neutral", mark, label, height = 8 }: { va
   );
 }
 
+/** The icon that goes with a tone, so colour never carries state alone. Nothing for neutral. */
+export function ToneIcon({ tone, size = 12 }: { tone: Tone; size?: number }) {
+  return tone === "neutral" ? null : <SeverityIcon severity={tone} size={size} />;
+}
+
 // ---------- reply speed: leads by how long the first reply took ----------
 
 export const BUCKET_COLOR: Record<ReplyBucket, string> = {
@@ -40,6 +45,28 @@ export const BUCKET_COLOR: Record<ReplyBucket, string> = {
   later: "var(--rlater)",
   none: "var(--critical)",
 };
+
+/** Which reply-speed band a first reply falls in; null means no reply yet. */
+export function replyBucket(mins: number | null): ReplyBucket {
+  if (mins === null) return "none";
+  return mins <= 5 ? "5m" : mins <= 60 ? "1h" : mins <= 1440 ? "24h" : "later";
+}
+
+/** A lead's first reply as a coloured dot and the time, or "No reply" with the critical icon. */
+export function ReplyChip({ mins }: { mins: number | null | undefined }) {
+  if (mins === undefined) return <span className="text-ink-2">–</span>;
+  const b = replyBucket(mins);
+  return (
+    <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-medium ${b === "none" ? "border-critical text-bad-text" : "border-line"}`}>
+      {b === "none" ? (
+        <SeverityIcon severity="critical" size={11} />
+      ) : (
+        <span className="inline-block h-2 w-2 rounded-full" style={{ background: BUCKET_COLOR[b] }} aria-hidden="true" />
+      )}
+      {mins === null ? "No reply" : minsText(mins)}
+    </span>
+  );
+}
 
 export function within5Tone(v: number | null | undefined): Tone {
   if (v == null) return "neutral";
@@ -102,11 +129,28 @@ export function ReplyBars({ speed }: { speed: SpeedToLead }) {
   );
 }
 
+// ---------- plain bar: one value against the biggest in its column ----------
+
+/** A thin bar sized against the column's biggest value, so rows compare at a glance. */
+export function Bar({ value, max, color = "var(--total)", height = 6, label, align = "left" }: { value: number; max: number; color?: string; height?: number; label?: string; align?: "left" | "right" }) {
+  const v = max > 0 ? Math.max(0, Math.min(1, value / max)) : 0;
+  return (
+    <div className={`flex w-full ${align === "right" ? "justify-end" : ""}`} style={{ height }} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
+      <div className="h-full rounded-full" style={{ width: v > 0 ? `max(${v * 100}%, ${height}px)` : 0, background: color }} />
+    </div>
+  );
+}
+
 // ---------- cost per lead against its target ----------
+
+/** On target, up to 50% over (what Pulse calls "watch it"), or further over (where it says cut back). */
+export function cplTone(cpl: number | null | undefined, target: number): Tone {
+  if (cpl == null || !target) return "neutral";
+  return cpl <= target ? "good" : cpl <= target * 1.5 ? "warning" : "critical";
+}
 
 /** CPL on a track twice the target, with the target marked half-way. */
 export function CplMeter({ cpl, target, label = "Cost per lead against target" }: { cpl: number | null; target: number; label?: string }) {
   if (cpl == null || !target) return null;
-  const tone: Tone = cpl <= target ? "good" : cpl <= target * 1.25 ? "warning" : "critical";
-  return <Meter value={cpl / (target * 2)} tone={tone} mark={0.5} label={label} height={6} />;
+  return <Meter value={cpl / (target * 2)} tone={cplTone(cpl, target)} mark={0.5} label={label} height={6} />;
 }

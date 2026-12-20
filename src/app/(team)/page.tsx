@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { getAllReports } from "@/lib/data";
 import { parseRangeKey, prettyDate, todayLocal } from "@/lib/dates";
 import { leadWork } from "@/lib/bump";
-import { CplMeter, Meter, ReplyLegend, ReplySplit, within5Tone } from "@/components/viz";
+import { cplTone, CplMeter, Meter, ReplyLegend, ReplySplit, ToneIcon, within5Tone } from "@/components/viz";
 import { Sparkline } from "@/components/Sparkline";
 import { change, money, num, pct, ratio } from "@/lib/format";
 import { byPriority, mergeConnectionErrors } from "@/lib/priorities";
@@ -295,7 +295,7 @@ function ClientCard({ r, week, range, open }: { r: ClientReport; week: ClientRep
         <div className="flex items-baseline justify-between text-xs">
           <span className="text-ink-2">True CPL</span>
           <span className="inline-flex items-center gap-1">
-            {t.cpl != null && <SeverityIcon severity={t.cpl <= r.client.targets.cpl ? "good" : t.cpl <= r.client.targets.cpl * 1.25 ? "warning" : "critical"} size={12} />}
+            <ToneIcon tone={cplTone(t.cpl, r.client.targets.cpl)} />
             <strong className="text-sm">{money(t.cpl, c)}</strong> <span className="text-ink-2">/ {money(r.client.targets.cpl, c)} target</span>
           </span>
         </div>

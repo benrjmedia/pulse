@@ -9,7 +9,15 @@ import type {
 const HOUR = 3_600_000;
 const STALE_DAYS = 14;
 const OLD_DEAL_DAYS = 90; // open deals older than this are clutter to clean up, not live deals
-const CALL_WINDOW_HOURS = 7 * 24; // older unbooked leads belong in nurture, not today's call list
+/**
+ * Lead handling (call list, reply speed, bumping clients) always covers the same days as the
+ * "Last 7 days" range: today and the 6 days before. Every report uses this window, so the digest,
+ * the directions and the pages give the same numbers. Older unbooked leads belong in nurture.
+ */
+export const LEAD_WINDOW_DAYS = 7;
+export function leadWindowStart(today = todayLocal()): string {
+  return addDays(today, -(LEAD_WINDOW_DAYS - 1));
+}
 const CHANNELS: Channel[] = ["meta", "google", "other"];
 
 const norm = (s?: string) => (s ?? "").trim().toLowerCase();
@@ -183,11 +191,13 @@ function replyMinutes(l: Lead, replies: RepliesData | undefined): number | null 
 
 function speedToLead(leads: Lead[], replies: RepliesData | undefined, now: number, range: DateRange): SpeedToLead | null {
   if (!replies || !hasData(replies.status.state)) return null;
-  // Only leads inside both the measured message window and the selected date range.
-  const since = Math.max(Date.parse(replies.since), Date.parse(`${range.since}T00:00:00Z`));
+  // Only leads inside the measured message window, the selected range and the lead window.
+  const windowStart = leadWindowStart();
+  const from = range.since > windowStart ? range.since : windowStart;
+  const since = Math.max(Date.parse(replies.since), Date.parse(`${from}T00:00:00Z`));
   const judged = leads.filter((l) => {
     const t = Date.parse(l.createdAt);
-    return t >= since && now - t >= SETTLE_MINUTES * 60_000;
+    return t >= Date.parse(replies.since) && localDate(l.createdAt) >= from && now - t >= SETTLE_MINUTES * 60_000;
   });
   if (!judged.length) return null;
   const mins = judged.map((l) => replyMinutes(l, replies)).filter((m): m is number => m != null);
@@ -291,6 +301,7 @@ export function buildReport(
   }
 
   // ---- leads that need a call: no appointment and still at the start of the pipeline
+  const windowStart = leadWindowStart();
   const leadsToAction: LeadToAction[] = a.leads
     .filter((l) => !a.booked.has(l.id))
     .map((l) => ({ l, o: oppByContact.get(l.id) }))
@@ -301,7 +312,7 @@ export function buildReport(
       stage: o?.stage,
       firstReplyMins: replyMinutes(l, cur.replies),
     }))
-    .filter((l) => l.ageHours >= 1 && l.ageHours <= CALL_WINDOW_HOURS)
+    .filter((l) => l.ageHours >= 1 && localDate(l.createdAt) >= windowStart)
     // nobody has replied at all: those go first, then newest first
     .sort((x, y) => Number(x.firstReplyMins !== null) - Number(y.firstReplyMins !== null) || x.ageHours - y.ageHours);
 

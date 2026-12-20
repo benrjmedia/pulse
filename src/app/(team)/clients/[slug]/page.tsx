@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { CampaignTable, ChannelTable, Funnel, LeadHandling, LeadsTable, Pacing, StaleTable } from "@/components/blocks";
+import { CampaignTable, ChannelBars, Funnel, LeadHandling, LeadsTable, Pacing, StaleTable } from "@/components/blocks";
 import { BumpPanel } from "@/components/BumpPanel";
 import { CplMeter } from "@/components/viz";
 import { bumpMessage, leadWork, waNumber } from "@/lib/bump";
@@ -193,19 +193,20 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
       </div>
 
       <Section title="Channels" sub="What each channel claims vs what reached GHL and turned into money">
-        <ChannelTable r={r} />
+        <ChannelBars r={r} />
       </Section>
 
       <Section title="Campaigns" sub="Running campaigns first, then by spend. CPL uses GHL leads matched by campaign where possible.">
         <CampaignTable r={r} />
       </Section>
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+      {/* Full width each: the call list needs room for its buttons, the stuck deals for their bars. */}
+      <div className="grid grid-cols-1 gap-5">
         <Section
           title="Call list"
           sub={`Leads from the last 7 days that ${week.booking.mode === "stage" ? `haven't reached ${week.booking.stage}` : "have no appointment"}. ${week.speed ? "No reply first, then newest." : "Newest first."}`}
         >
-          <LeadsTable leads={week.leadsToAction} />
+          <LeadsTable leads={week.leadsToAction} currency={c} />
         </Section>
         <Section title="Stuck deals" sub={r.booking.mode === "stage" && r.booking.stage ? `Deals at "${r.booking.stage}" or later that haven't changed stage in 14+ days, biggest first` : "Open deals that haven't changed stage in 14+ days, biggest first"}>
           <StaleTable deals={r.staleDeals} currency={c} />

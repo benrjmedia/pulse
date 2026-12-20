@@ -1,9 +1,9 @@
 import { addDays, todayLocal } from "@/lib/dates";
 import { ago, mins, money, num, pct, shortDate } from "@/lib/format";
 import type { CampaignRow, ClientReport, LeadToAction, StaleDeal } from "@/lib/types";
-import { leadWork } from "@/lib/bump";
+import { leadWork, waNumber } from "@/lib/bump";
 import { CHANNEL_LABEL, ChannelDot, SeverityIcon } from "./ui";
-import { Meter, ReplyBars, within5Tone } from "./viz";
+import { Bar, cplTone, CplMeter, Meter, ReplyBars, ReplyChip, type Tone, ToneIcon, within5Tone } from "./viz";
 
 // ---------- funnel: what the paid channels actually produced ----------
 
@@ -106,6 +106,111 @@ export function Pacing({ r }: { r: ClientReport }) {
   );
 }
 
+// ---------- channels ----------
+
+/** Same thresholds as the "ads report more leads than GHL got" direction. */
+function matchTone(platformLeads: number, rate: number | null): Tone {
+  if (rate == null || platformLeads < 8) return "neutral";
+  return rate >= 0.75 ? "good" : rate >= 0.5 ? "warning" : "critical";
+}
+
+/** Each channel as bars on shared scales: spend, leads claimed vs leads in GHL, and CPL against target. */
+export function ChannelBars({ r }: { r: ClientReport }) {
+  const c = r.client.currency;
+  const target = r.client.targets.cpl;
+  const maxSpend = Math.max(0, ...r.channels.map((ch) => ch.spend));
+  const maxLeads = Math.max(0, ...r.channels.map((ch) => Math.max(ch.channel === "other" ? 0 : ch.platformLeads, ch.ghlLeads)));
+  const cols = "md:grid-cols-[150px_minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1fr)]";
+  if (!r.channels.length) return <p className="px-4 py-6 text-sm text-ink-2">No channel data in this period.</p>;
+  return (
+    <div>
+      <div className={`hidden gap-x-6 px-4 pt-3 text-xs text-ink-2 md:grid ${cols}`} aria-hidden="true">
+        <span />
+        <span>Spend</span>
+        <span>Leads: ads report vs reached GHL</span>
+        <span>True CPL vs {money(target, c)} target</span>
+      </div>
+      <ul className="divide-y divide-line">
+        {r.channels.map((ch) => {
+          const paid = ch.channel !== "other";
+          const mt = paid ? matchTone(ch.platformLeads, ch.matchRate) : "neutral";
+          const ct = paid ? cplTone(ch.cpl, target) : "neutral";
+          const color = `var(--${ch.channel})`;
+          return (
+            <li key={ch.channel} className={`grid grid-cols-1 items-center gap-x-6 gap-y-3 px-4 py-3 ${cols}`}>
+              <div className="inline-flex items-center gap-2 text-sm font-semibold">
+                <ChannelDot channel={ch.channel} />
+                {CHANNEL_LABEL[ch.channel]}
+              </div>
+
+              <div>
+                <div className="mb-1 flex items-baseline justify-between gap-2 text-xs">
+                  <span className="text-ink-2 md:sr-only">Spend</span>
+                  <span className="tabular text-sm font-semibold">{paid ? money(ch.spend, c) : "No ad spend"}</span>
+                </div>
+                {paid && <Bar value={ch.spend} max={maxSpend} color={color} height={8} />}
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="text-xs text-ink-2 md:sr-only">Leads</span>
+                {paid && (
+                  <div className="grid grid-cols-[72px_minmax(0,1fr)_40px] items-center gap-2 text-xs">
+                    <span className="text-ink-2">Ads report</span>
+                    <Bar value={ch.platformLeads} max={maxLeads} color="var(--axis)" />
+                    <span className="tabular text-right">{num(ch.platformLeads)}</span>
+                  </div>
+                )}
+                <div className="grid grid-cols-[72px_minmax(0,1fr)_40px] items-center gap-2 text-xs">
+                  <span className="text-ink-2">In GHL</span>
+                  <Bar value={ch.ghlLeads} max={maxLeads} color={color} />
+                  <span className="tabular text-right font-semibold">{num(ch.ghlLeads)}</span>
+                </div>
+                {paid && ch.matchRate != null && (
+                  <div className="inline-flex items-center gap-1.5 text-xs text-ink-2">
+                    <ToneIcon tone={mt} size={11} />
+                    {pct(ch.matchRate)} reached GHL
+                  </div>
+                )}
+              </div>
+
+              <div>
+                {paid ? (
+                  <>
+                    <div className="mb-1 flex items-baseline justify-between gap-2 text-xs">
+                      <span className="text-ink-2 md:sr-only">True CPL</span>
+                      <span className="inline-flex items-center gap-1.5 text-sm font-semibold">
+                        <ToneIcon tone={ct} />
+                        {ch.cpl != null ? money(ch.cpl, c) : "No leads"}
+                      </span>
+                    </div>
+                    <CplMeter cpl={ch.cpl} target={target} label={`${CHANNEL_LABEL[ch.channel]} cost per lead against target`} />
+                  </>
+                ) : (
+                  <span className="text-xs text-ink-2">Free leads</span>
+                )}
+                <div className="mt-1.5 text-xs text-ink-2">
+                  {[
+                    r.bookingTracked && `${num(ch.booked)} booked`,
+                    `${num(ch.won)} won`,
+                    ch.revenue ? money(ch.revenue, c) : null,
+                    paid && ch.roas != null && `${num(ch.roas, 1)}× ROAS`,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </div>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      <details className="border-t border-line">
+        <summary className="cursor-pointer px-4 py-2 text-xs text-ink-2 hover:text-ink">All channel numbers as a table</summary>
+        <ChannelTable r={r} />
+      </details>
+    </div>
+  );
+}
+
 // ---------- tables ----------
 
 export function ChannelTable({ r }: { r: ClientReport }) {
@@ -158,17 +263,36 @@ export function ChannelTable({ r }: { r: ClientReport }) {
   );
 }
 
-function CplCell({ cpl, target, currency, basis }: { cpl: number | null; target: number; currency?: string; basis: "ghl" | "platform" }) {
-  if (cpl == null) return <span className="text-ink-2">No leads</span>;
-  const s = cpl <= target ? "good" : cpl > 1.5 * target ? "critical" : "warning";
-  const label = s === "good" ? "on target" : `${pct(cpl / target - 1)} over target`;
+function CplCell({ cpl, target, currency, basis, spend }: { cpl: number | null; target: number; currency?: string; basis: "ghl" | "platform"; spend: number }) {
+  if (cpl == null) {
+    // Spend with nothing to show for it is the worst case, not a blank.
+    if (!target || spend < target) return <span className="text-ink-2">No leads</span>;
+    return (
+      <div className="ml-auto w-28">
+        <span className="flex items-center justify-end gap-1.5 font-medium text-bad-text">
+          <ToneIcon tone="critical" />
+          No leads
+        </span>
+        <div className="mt-1">
+          <Meter value={1} tone="critical" mark={0.5} label="No leads for this spend" height={6} />
+        </div>
+      </div>
+    );
+  }
+  const tone = cplTone(cpl, target);
+  const label = tone === "good" ? "on target" : `${pct(cpl / target - 1)} over target`;
   return (
-    <span className="inline-flex items-center justify-end gap-1.5" title={label}>
-      <SeverityIcon severity={s} size={12} />
-      <span className="font-medium">{money(cpl, currency)}</span>
-      {basis === "platform" && <span className="text-ink-2">*</span>}
-      <span className="sr-only">{label}</span>
-    </span>
+    <div className="ml-auto w-28">
+      <span className="flex items-center justify-end gap-1.5" title={label}>
+        <ToneIcon tone={tone} />
+        <span className="font-medium">{money(cpl, currency)}</span>
+        {basis === "platform" && <span className="text-ink-2">*</span>}
+        <span className="sr-only">{label}</span>
+      </span>
+      <div className="mt-1">
+        <CplMeter cpl={cpl} target={target} />
+      </div>
+    </div>
   );
 }
 
@@ -184,6 +308,7 @@ function campaignState(x: CampaignRow): string {
 export function CampaignTable({ r }: { r: ClientReport }) {
   const c = r.client.currency;
   const anyPlatformBasis = r.campaigns.some((x) => x.cplBasis === "platform");
+  const maxSpend = Math.max(0, ...r.campaigns.map((x) => x.spend));
   if (!r.campaigns.length) return <p className="px-4 py-6 text-sm text-ink-2">No campaign spend in this period.</p>;
   return (
     <>
@@ -213,12 +338,19 @@ export function CampaignTable({ r }: { r: ClientReport }) {
                     {x.platform === "meta" ? "Meta" : "Google"} · {campaignState(x)}
                   </div>
                 </td>
-                <td className="num">{money(x.spend, c)}</td>
+                <td className="num">
+                  <div className="ml-auto w-24">
+                    <div>{money(x.spend, c)}</div>
+                    <div className="mt-1">
+                      <Bar value={x.spend} max={maxSpend} color={x.running ? `var(--${x.platform})` : "var(--axis)"} height={4} align="right" />
+                    </div>
+                  </div>
+                </td>
                 <td className="num text-ink-2">{x.dailyBudget ? `${money(x.dailyBudget, c)}/d` : "–"}</td>
                 <td className="num">{num(x.platformLeads, x.platformLeads % 1 ? 1 : 0)}</td>
                 <td className="num font-medium">{num(x.ghlLeads)}</td>
                 <td className="num">
-                  <CplCell cpl={x.cpl} target={r.client.targets.cpl} currency={c} basis={x.cplBasis} />
+                  <CplCell cpl={x.cpl} target={r.client.targets.cpl} currency={c} basis={x.cplBasis} spend={x.spend} />
                 </td>
                 <td className="num">{pct(x.ctr, 2)}</td>
                 <td className="whitespace-nowrap text-xs text-ink-2">
@@ -325,7 +457,7 @@ function messageTypeName(type: string): string {
   return TYPE_NAMES[type] ?? type;
 }
 
-export function LeadsTable({ leads }: { leads: LeadToAction[] }) {
+export function LeadsTable({ leads, currency }: { leads: LeadToAction[]; currency: string }) {
   const showReply = leads.some((l) => l.firstReplyMins !== undefined);
   if (!leads.length) return <p className="px-4 py-6 text-sm text-ink-2">Every recent lead has a booking or has moved on. 👏</p>;
   return (
@@ -334,47 +466,56 @@ export function LeadsTable({ leads }: { leads: LeadToAction[] }) {
         <thead className="sticky top-0 bg-surface">
           <tr>
             <th>Lead</th>
-            <th>Phone</th>
-            <th>Source</th>
-            <th>Came in</th>
             {showReply && <th>First reply</th>}
+            <th>Came in</th>
+            <th>Source</th>
             <th>Stage</th>
+            <th className="num">Contact</th>
           </tr>
         </thead>
         <tbody>
-          {leads.map((l) => (
-            <tr key={l.id}>
-              <td className="font-medium">{l.name}</td>
-              <td className="tabular whitespace-nowrap">
-                {l.phone ? (
-                  <a href={`tel:${l.phone.replace(/\s/g, "")}`} className="underline-offset-2 hover:underline">
-                    {l.phone}
-                  </a>
-                ) : (
-                  <span className="text-ink-2">–</span>
+          {leads.map((l) => {
+            const wa = waNumber(l.phone, currency);
+            return (
+              <tr key={l.id}>
+                <td className="whitespace-nowrap font-medium">{l.name}</td>
+                {showReply && (
+                  <td>
+                    <ReplyChip mins={l.firstReplyMins} />
+                  </td>
                 )}
-              </td>
-              <td>
-                <span className="inline-flex items-center gap-2">
-                  <ChannelDot channel={l.channel} />
-                  <span className="text-ink-2">{l.sourceLabel}</span>
-                </span>
-              </td>
-              <td className={`whitespace-nowrap ${l.ageHours > 48 ? "text-bad-text" : ""}`}>{ago(l.ageHours)}</td>
-              {showReply && (
                 <td className="whitespace-nowrap">
-                  {l.firstReplyMins === null ? (
-                    <span className="font-medium text-bad-text">No reply</span>
-                  ) : l.firstReplyMins === undefined ? (
-                    <span className="text-ink-2">–</span>
+                  <span className={`inline-flex items-center gap-1.5 ${l.ageHours > 48 ? "text-bad-text" : ""}`}>
+                    {l.ageHours > 48 && <SeverityIcon severity="warning" size={11} />}
+                    {ago(l.ageHours)}
+                  </span>
+                </td>
+                <td>
+                  <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                    <ChannelDot channel={l.channel} />
+                    <span className="text-ink-2">{l.sourceLabel}</span>
+                  </span>
+                </td>
+                <td className="whitespace-nowrap text-ink-2">{l.stage ?? "No opportunity"}</td>
+                <td className="num whitespace-nowrap">
+                  {l.phone ? (
+                    <span className="inline-flex gap-1.5">
+                      <a href={`tel:${l.phone.replace(/\s/g, "")}`} className="btn !px-2 !py-0.5 !text-xs" title={l.phone} aria-label={`Call ${l.name} on ${l.phone}`}>
+                        Call
+                      </a>
+                      {wa && (
+                        <a href={`https://wa.me/${wa}`} target="_blank" rel="noopener noreferrer" className="btn !px-2 !py-0.5 !text-xs" aria-label={`WhatsApp ${l.name}`}>
+                          WhatsApp
+                        </a>
+                      )}
+                    </span>
                   ) : (
-                    <span className={l.firstReplyMins > 5 ? "text-bad-text" : ""}>{mins(l.firstReplyMins)}</span>
+                    <span className="text-ink-2">No phone</span>
                   )}
                 </td>
-              )}
-              <td className="text-ink-2">{l.stage ?? "No opportunity"}</td>
-            </tr>
-          ))}
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -383,6 +524,8 @@ export function LeadsTable({ leads }: { leads: LeadToAction[] }) {
 
 export function StaleTable({ deals, currency }: { deals: StaleDeal[]; currency?: string }) {
   if (!deals.length) return <p className="px-4 py-6 text-sm text-ink-2">No deals stuck for 14+ days.</p>;
+  const shown = deals.slice(0, 50);
+  const maxValue = Math.max(0, ...shown.map((d) => d.value ?? 0));
   return (
     <div className="max-h-[420px] overflow-auto">
       <table className="data">
@@ -390,17 +533,33 @@ export function StaleTable({ deals, currency }: { deals: StaleDeal[]; currency?:
           <tr>
             <th>Deal</th>
             <th>Stage</th>
-            <th className="num">Value</th>
+            <th className="w-[40%]">Value</th>
             <th className="num">Stuck for</th>
           </tr>
         </thead>
         <tbody>
-          {deals.slice(0, 50).map((d) => (
+          {shown.map((d) => (
             <tr key={d.id}>
               <td className="font-medium">{d.name}</td>
               <td className="text-ink-2">{d.stage}</td>
-              <td className="num">{d.value ? money(d.value, currency) : "–"}</td>
-              <td className="num">{Math.floor(d.daysInStage)} days</td>
+              <td>
+                {d.value ? (
+                  <div className="flex items-center gap-2">
+                    <div className="min-w-12 flex-1">
+                      <Bar value={d.value} max={maxValue} color="var(--total)" height={8} />
+                    </div>
+                    <span className="tabular w-20 shrink-0 text-right">{money(d.value, currency)}</span>
+                  </div>
+                ) : (
+                  <span className="text-ink-2">No value set</span>
+                )}
+              </td>
+              <td className="num whitespace-nowrap">
+                <span className={`inline-flex items-center gap-1.5 ${d.daysInStage >= 45 ? "text-bad-text" : ""}`}>
+                  {d.daysInStage >= 45 && <SeverityIcon severity="warning" size={11} />}
+                  {Math.floor(d.daysInStage)} days
+                </span>
+              </td>
             </tr>
           ))}
         </tbody>
