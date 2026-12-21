@@ -9,6 +9,8 @@
  *    background after the page has been sent.
  *  - Older than that, or missing: fetched while the page waits.
  * Failed fetches are only remembered for a minute, and never replace good data in Redis.
+ * When a fetch fails, the last good data (up to KEEP, a day) is served instead, with the failed
+ * result alongside so the page can say the refresh didn't work.
  */
 import "server-only";
 import { createHash } from "node:crypto";
@@ -18,11 +20,14 @@ import { hasRedis, redis } from "./store";
 const FRESH_MS = Number(process.env.CACHE_MINUTES ?? 15) * 60_000;
 const MAX_STALE_MS = Number(process.env.CACHE_STALE_HOURS ?? 3) * 3_600_000;
 const ERROR_MS = 60_000;
+/** How long the last good data is kept to fall back on when a refresh fails. */
+const KEEP_MS = 24 * 3_600_000;
 const MAX_REDIS_BYTES = 4_000_000;
 const PREFIX = "pulse:cache:v1:";
 
 type Entry<T> = { at: number; value: T };
-export type Cached<T> = { value: T; at: number };
+/** `failed`: this refresh failed and `value` is the last good data, from `at`. */
+export type Cached<T> = { value: T; at: number; failed?: T };
 
 const mem = new Map<string, Entry<unknown>>();
 const errors = new Map<string, Entry<unknown>>();
@@ -34,15 +39,19 @@ export function cacheKey(...parts: unknown[]): string {
 
 async function readEntry<T>(key: string): Promise<Entry<T> | undefined> {
   const local = mem.get(key) as Entry<T> | undefined;
-  if (local || !hasRedis()) return local;
+  // A fresh copy in this instance's memory is good enough. An older one may have been refreshed by
+  // another instance since, so check Redis and keep whichever is newer: otherwise two pages (or two
+  // visits) can show different "Updated" times for the same data.
+  if (!hasRedis() || (local && Date.now() - local.at < FRESH_MS)) return local;
   try {
     const raw = await redis(["GET", key]);
-    if (!raw) return undefined;
+    if (!raw) return local;
     const entry = JSON.parse(raw) as Entry<T>;
+    if (local && local.at >= entry.at) return local;
     remember(key, entry);
     return entry;
   } catch {
-    return undefined; // cache trouble must never break the page
+    return local; // cache trouble must never break the page
   }
 }
 
@@ -67,7 +76,7 @@ function load<T>(key: string, fetcher: () => Promise<T>, ok: (v: T) => boolean):
     if (hasRedis()) {
       const text = JSON.stringify(entry);
       if (text.length <= MAX_REDIS_BYTES) {
-        await redis(["SET", key, text, "PX", MAX_STALE_MS]).catch(() => undefined);
+        await redis(["SET", key, text, "PX", KEEP_MS]).catch(() => undefined);
       }
     }
     return entry;
@@ -89,9 +98,10 @@ export async function swr<T>(
   fetcher: () => Promise<T>,
   opts: { ok: (v: T) => boolean; force?: boolean },
 ): Promise<Cached<T>> {
+  const entry = await readEntry<T>(key);
+  const age = entry ? Date.now() - entry.at : Infinity;
+  const fallback = (r: Entry<T>): Cached<T> => (!opts.ok(r.value) && entry && age < KEEP_MS ? { ...entry, failed: r.value } : r);
   if (!opts.force) {
-    const entry = await readEntry<T>(key);
-    const age = entry ? Date.now() - entry.at : Infinity;
     const err = errors.get(key) as Entry<T> | undefined;
     const recentError = err && Date.now() - err.at < ERROR_MS ? err : undefined;
     if (entry && age < FRESH_MS) return entry;
@@ -100,7 +110,7 @@ export async function swr<T>(
       if (!recentError) inBackground(() => load(key, fetcher, opts.ok).catch(() => undefined));
       return entry;
     }
-    if (recentError) return recentError;
+    if (recentError) return fallback(recentError);
   }
-  return load(key, fetcher, opts.ok);
+  return fallback(await load(key, fetcher, opts.ok));
 }

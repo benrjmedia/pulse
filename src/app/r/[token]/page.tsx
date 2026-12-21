@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { connection } from "next/server";
+import { headers } from "next/headers";
+import { after, connection } from "next/server";
 import { Suspense } from "react";
 import { leadWork, waNumber } from "@/lib/bump";
 import { getClientReport } from "@/lib/data";
 import { ago, mins, money, num, pct } from "@/lib/format";
 import { clientForToken } from "@/lib/share";
+import { notAClientView, recordView } from "@/lib/views";
 import type { ClientReport, LeadToAction } from "@/lib/types";
 import { ChannelDot, SeverityIcon } from "@/components/ui";
 import { Meter, ReplyBars, within5Tone } from "@/components/viz";
@@ -35,6 +37,9 @@ async function Report({ params }: { params: PageProps<"/r/[token]">["params"] })
   await connection();
   const client = await clientForToken(token);
   if (!client) notFound();
+  // Count the client opening it (not the team, not WhatsApp's link preview), after the page is sent.
+  const h = await headers();
+  if (!notAClientView(h.get("authorization"), h.get("user-agent"))) after(() => recordView(client.slug).catch(() => undefined));
   const r = await getClientReport(client.slug, "7d");
   if (!r) notFound();
   const w = leadWork(r);
@@ -105,6 +110,7 @@ async function Report({ params }: { params: PageProps<"/r/[token]">["params"] })
               </li>
             ))}
           </ul>
+          {r.staleDeals.length > 15 && <p className="border-t border-line px-4 py-2 text-xs text-ink-2">Showing the 15 biggest of {r.staleDeals.length}.</p>}
         </section>
       )}
 

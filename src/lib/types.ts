@@ -1,3 +1,4 @@
+import type { Plan } from "./plans-shared";
 export type Platform = "meta" | "google";
 export type Channel = Platform | "other";
 
@@ -41,6 +42,11 @@ export interface ClientConfig {
    * stage (or a later one) or is won. Not set: a GHL calendar appointment counts.
    */
   bookedStage?: BookedStage;
+  /**
+   * GHL pipelines Pulse leaves out (e.g. an imported archive). Not set: pipelines whose name looks
+   * like an archive are left out. Empty: none are.
+   */
+  ignoredPipelines?: string[];
   /** Who at the client works the leads: used for the "bump" message. */
   contactName?: string;
   /** Their WhatsApp number, with country code, to open the bump message straight in WhatsApp. */
@@ -68,6 +74,8 @@ export interface SourceStatus {
   message?: string;
   /** When this data was fetched from the API (ms since epoch); cached data can be a little old. */
   fetchedAt?: number;
+  /** The last refresh failed with this message, so this is older data (from fetchedAt). */
+  refreshFailed?: string;
 }
 
 export interface AdCampaign {
@@ -233,9 +241,13 @@ export interface Totals {
   bookingRate: number | null;
   showRate: number | null;
   won: number;
+  /** Won revenue from every lead, organic included. */
   revenue: number;
+  /** Won revenue from paid-channel leads only: what ROAS uses. */
+  paidRevenue: number;
   cpl: number | null;
   costPerBooking: number | null;
+  /** Paid revenue ÷ spend. Null until a paid lead's won deal has a value (no spend, or nothing to measure yet). */
   roas: number | null;
 }
 
@@ -296,7 +308,13 @@ export interface ClientReport {
    * Month spend so far plus the current daily rate for the days left. null when the period
    * doesn't reach this month (e.g. last month).
    */
-  pacing: { avgDailySpend: number; projectedMonth: number; spentSoFar: number | null; monthlyBudget?: number } | null;
+  /**
+   * `plannedBudget`: this month's budget after planned changes (ads off, budget at x%); the
+   * projection assumes the plan is followed for the days left.
+   */
+  pacing: { avgDailySpend: number; projectedMonth: number; spentSoFar: number | null; monthlyBudget?: number; plannedBudget?: number } | null;
+  /** The team's planned changes for this client (ads off, lower budget, notes), all of them. */
+  plans: Plan[];
   /** Which platforms have a campaign running right now. */
   adsRunning: { meta: boolean; google: boolean };
   /** False when GHL has no calendar appointments at all, so booking numbers mean nothing. */

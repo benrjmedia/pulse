@@ -4,6 +4,7 @@
  * Written in the agency's voice; the team can edit it before sending.
  */
 import { clientLine, lastOf, type Activity } from "./activity-shared";
+import { backOn, planOn, type Plan } from "./plans-shared";
 import { leadWork } from "./bump";
 import { addDays, daysBetween, localDate } from "./dates";
 import { money, num } from "./format";
@@ -17,13 +18,17 @@ export interface UpdateStatus {
   last?: number;
   /** Whole days since the last one, by local date. */
   daysSince?: number;
+  /** Ads are off as planned: updates aren't due until they're back. */
+  paused?: Plan;
 }
 
-export function updateStatus(c: ClientConfig, log: Activity[] | undefined, today: string): UpdateStatus {
+export function updateStatus(c: ClientConfig, log: Activity[] | undefined, today: string, plans?: Plan[]): UpdateStatus {
   const every = c.updateEvery ?? 2;
   const last = lastOf(log, "update")?.at;
   const daysSince = last != null ? daysBetween(localDate(last), today) - 1 : undefined;
-  return { every, last, daysSince, due: every > 0 && (daysSince == null || daysSince >= every) };
+  // While their ads are off as planned there's nothing to report, so no update is due.
+  const paused = planOn(plans, today).off;
+  return { every, last, daysSince, due: every > 0 && !paused && (daysSince == null || daysSince >= every), ...(paused ? { paused } : {}) };
 }
 
 const WEEKDAY = (date: string) => new Intl.DateTimeFormat("en-GB", { weekday: "long", timeZone: "UTC" }).format(new Date(`${date}T12:00:00Z`));
@@ -49,6 +54,8 @@ export function updateMessage(r: ClientReport, log: Activity[] | undefined, link
   const other = rows.reduce((s, d) => s + d.otherLeads, 0);
   const leads = meta + google + other;
   const running = r.adsRunning.meta || r.adsRunning.google;
+  const plan = planOn(r.plans, today);
+  const why = (p: Plan) => (p.note ? ` for ${p.note.replace(/^(the|a)\s+/i, "the ")}` : "");
 
   const lines: string[] = [hey, "Quick update on your ads."];
   if (leads) {
@@ -58,7 +65,19 @@ export function updateMessage(r: ClientReport, log: Activity[] | undefined, link
     const where = parts.length === 1 ? ` from ${parts[0][1]}` : ` (${parts.map(([n, s]) => `${num(n)} from ${s}`).join(", ")})`;
     lines.push(`${since} you've had ${num(leads)} ${plural}${where}.`);
   } else {
-    lines.push(running ? `${since} no new leads have come in, we're looking into why.` : "Your ads are paused at the moment, so no new leads are coming in.");
+    lines.push(
+      plan.off
+        ? `Your ads are off${why(plan.off)} as planned${plan.off.until ? `, back on ${backOn(plan.off)}` : ""}.`
+        : running
+          ? plan.budget
+            ? `${since} no new leads have come in.`
+            : `${since} no new leads have come in, we're looking into why.`
+          : "Your ads are paused at the moment, so no new leads are coming in.",
+    );
+  }
+  if (plan.off && leads) lines.push(`Your ads are off${why(plan.off)} as planned${plan.off.until ? `, back on ${backOn(plan.off)}` : ""}.`);
+  if (plan.budget && !plan.off) {
+    lines.push(`As planned, we've lowered the spend${why(plan.budget)}${plan.budget.until ? ` until ${backOn(plan.budget)}` : ""}, so fewer leads than usual is expected.`);
   }
   if (r.totals.cpl != null && r.totals.paidLeads >= 3) lines.push(`They're costing about ${money(r.totals.cpl, c)} a lead this week.`);
 
@@ -70,11 +89,13 @@ export function updateMessage(r: ClientReport, log: Activity[] | undefined, link
   // ---- next
   const launchedThisWeek = (log ?? []).some((a) => a.kind === "launch" && localDate(a.at) >= addDays(launchDay, -4));
   const next: string[] = [];
-  // Only while ads are running: a paused client isn't getting new ads on Friday.
-  if (running) {
+  // Only while ads are running normally: no new-ads promise during a pause or a planned cut.
+  if (running && !plan.off && !plan.budget) {
     if (today > launchDay) next.push("new ads go live on Friday");
     else if (!launchedThisWeek) next.push(today === launchDay ? "new ads go live today" : "new ads go live on Friday");
   }
+  if (plan.off?.until) next.push(`your ads go back on ${backOn(plan.off)}`);
+  else if (plan.budget?.until) next.push(`back to the full budget on ${backOn(plan.budget)}`);
   next.push("we're keeping an eye on the campaigns every day");
   lines.push(`Next: ${next.join(", and ")}.`);
 

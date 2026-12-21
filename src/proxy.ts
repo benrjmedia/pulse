@@ -10,6 +10,10 @@ export function proxy(request: NextRequest) {
   // A client's lead report: its secret link is the key (see src/lib/share.ts). Reading only:
   // a POST there could try to run one of the team's server actions, so that still needs the login.
   if (request.nextUrl.pathname.startsWith("/r/") && (request.method === "GET" || request.method === "HEAD")) {
+    // Anything that can't be a link token gets a plain 404 straight away, without rendering the page.
+    if (!/^\/r\/[\w-]{24}\/?$/.test(request.nextUrl.pathname)) {
+      return new NextResponse("Not found", { status: 404, headers: { "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer" } });
+    }
     return NextResponse.next();
   }
   const password = process.env.DASHBOARD_PASSWORD;

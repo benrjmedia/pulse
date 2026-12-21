@@ -1,3 +1,4 @@
+import { planLabel, planOn } from "@/lib/plans-shared";
 import { addDays, todayLocal } from "@/lib/dates";
 import { ago, mins, money, num, pct, shortDate } from "@/lib/format";
 import type { CampaignRow, ClientReport, LeadToAction, StaleDeal } from "@/lib/types";
@@ -62,10 +63,12 @@ export function Pacing({ r }: { r: ClientReport }) {
     );
   }
   const soFar = p.spentSoFar != null ? `${money(p.spentSoFar, c)} spent so far this month` : null;
+  const off = planOn(r.plans, todayLocal()).off;
   if (!r.adsRunning.meta && !r.adsRunning.google) {
     return (
       <p className="px-4 py-3 text-sm text-ink-2">
-        No ads running right now{soFar ? `. ${soFar}` : ""}.
+        {off ? `${planLabel(off, todayLocal())}, as planned` : "No ads running right now"}
+        {soFar ? `. ${soFar}` : ""}.
       </p>
     );
   }
@@ -77,7 +80,9 @@ export function Pacing({ r }: { r: ClientReport }) {
       </p>
     );
   }
-  const share = p.projectedMonth / p.monthlyBudget;
+  // A planned change (ads off, budget at x%) sets this month's budget; the projection follows the plan.
+  const budget = p.plannedBudget ?? p.monthlyBudget;
+  const share = budget > 0 ? p.projectedMonth / budget : 0;
   const state = share > 1.1 ? "critical" : share > 1 || share < 0.85 ? "warning" : "good";
   const fill = state === "critical" ? "var(--critical)" : state === "warning" ? "var(--warning)" : "var(--total)";
   const label = share > 1.1 ? "Overspending" : share > 1 ? "Slightly over" : share < 0.85 ? "Underspending" : "On budget";
@@ -85,7 +90,8 @@ export function Pacing({ r }: { r: ClientReport }) {
     <div className="px-4 py-3">
       <div className="flex items-baseline justify-between gap-2">
         <span className="text-sm">
-          On track for <strong>{money(p.projectedMonth, c)}</strong> of {money(p.monthlyBudget, c)}
+          On track for <strong>{money(p.projectedMonth, c)}</strong> of {money(budget, c)}
+          {p.plannedBudget != null && <span className="text-ink-2"> planned ({money(p.monthlyBudget, c)} normally)</span>}
         </span>
         <span className="inline-flex items-center gap-1 text-xs font-medium">
           <SeverityIcon severity={state === "good" ? "good" : state === "critical" ? "critical" : "warning"} size={13} />
@@ -230,7 +236,7 @@ export function ChannelTable({ r }: { r: ClientReport }) {
             <th className="num">Cost / booking</th>
             <th className="num">Won</th>
             <th className="num">Revenue</th>
-            <th className="num">ROAS</th>
+            <th className="num" title="Won revenue from paid leads ÷ ad spend (organic left out)">Paid ROAS</th>
           </tr>
         </thead>
         <tbody>
@@ -564,6 +570,11 @@ export function StaleTable({ deals, currency }: { deals: StaleDeal[]; currency?:
           ))}
         </tbody>
       </table>
+      {deals.length > shown.length && (
+        <p className="border-t border-line px-4 py-2 text-xs text-ink-2">
+          Showing the {shown.length} biggest of {num(deals.length)} stuck deals ({money(deals.reduce((s, d) => s + (d.value ?? 0), 0), currency)} in all).
+        </p>
+      )}
     </div>
   );
 }

@@ -11,6 +11,10 @@ export function ghlTokenEnvName(slug: string): string {
   return `GHL_TOKEN_${slug.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
 }
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** 1.5 s, 3 s, 6 s, 10 s, with a little jitter so parallel requests don't retry in step. */
+const backoff = (attempt: number) => Math.min(10_000, 1500 * 2 ** attempt) + Math.random() * 500;
+
 export async function ghl(
   token: string,
   path: string,
@@ -18,20 +22,33 @@ export async function ghl(
 ): Promise<any> {
   const url = new URL(BASE + path);
   for (const [k, v] of Object.entries(opts.query ?? {})) if (v !== undefined) url.searchParams.set(k, String(v));
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const res = await fetch(url, {
-      method: opts.method ?? "GET",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Version: opts.version ?? "2021-07-28",
-        Accept: "application/json",
-        ...(opts.body ? { "Content-Type": "application/json" } : {}),
-      },
-      body: opts.body ? JSON.stringify(opts.body) : undefined,
-      cache: "no-store",
-    });
-    if (res.status === 429 && attempt < 2) {
-      await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
+  // GHL allows about 100 requests per 10 seconds per sub-account and has the odd 502/504, so
+  // big accounts can hit a limit mid-way: wait and try again, up to 5 times.
+  const TRIES = 5;
+  for (let attempt = 0; attempt < TRIES; attempt++) {
+    const last = attempt === TRIES - 1;
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: opts.method ?? "GET",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Version: opts.version ?? "2021-07-28",
+          Accept: "application/json",
+          ...(opts.body ? { "Content-Type": "application/json" } : {}),
+        },
+        body: opts.body ? JSON.stringify(opts.body) : undefined,
+        cache: "no-store",
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch (e) {
+      if (last) throw e; // network error or timeout
+      await sleep(backoff(attempt));
+      continue;
+    }
+    if ((res.status === 429 || res.status >= 500) && !last) {
+      const after = Number(res.headers.get("retry-after"));
+      await sleep(after > 0 && after <= 30 ? after * 1000 : backoff(attempt));
       continue;
     }
     const text = await res.text();

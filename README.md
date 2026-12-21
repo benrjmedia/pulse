@@ -134,7 +134,7 @@ now" instead. If the last-3-days check fails, the on/off status alone decides.
 | Booked stage missing | The "counts as booked" stage was renamed or deleted in GHL (falls back to calendar appointments) |
 | Show rate | Under target with 5+ marked appointments |
 | Unmarked appointments | 30%+ of past appointments have no showed/no-show outcome |
-| Stuck deals | 3+ open deals created in the last 90 days with no stage change for 14 days, counted from the "counts as booked" stage onwards (or past the first stage when booked comes from calendars) |
+| Stuck deals | 3+ open deals created in the last 90 days with no stage change for 14 days, counted from the "counts as booked" stage onwards (or past the first stage when booked comes from calendars). Deals in a closed stage and archive pipelines are left out (see "Which deals count") |
 | Old open deals | 10+ open deals created over 90 days ago (FYI: mark them Won or Lost) |
 | ROAS | Under `minRoas` over 14+ days, while ads are running |
 | CPL trend | True CPL up 25%+ or down 20%+ on the previous period (needs 20+ leads in each, and ads running) |
@@ -176,6 +176,50 @@ numbers.
 - **The link** is signed with `APP_SECRET`, so it can't be guessed, and search engines are told to
   skip it. Anyone with the link can see those leads, so only send it to the client. **New link**
   replaces it and the old one stops working straight away.
+- **Last opened**: next to the link, Pulse shows when the client last opened it and how often
+  ("Opened 2h ago, 5 times since Fri 18 Dec"). Your team's own views (logged in) and link previews
+  (WhatsApp, Slack, Facebook) don't count. Lots of opens from a client who never acts can mean the
+  link was passed around: make a new one. Kept in Redis (`pulse:views`) or `data/views.json`, and
+  reset by **New link**.
+
+## Planned changes
+
+Seasonal changes (Christmas, a client's holiday, a budget cut) are logged per client, not
+hard-coded: **Planned changes** on the client's page › **Log a planned change**.
+
+- **Lower budget**: a share of normal (e.g. 20%) from a date until "Back to normal on".
+- **Ads off**: from a date until the day they come back.
+- **Just a note**: anything worth knowing when reading the numbers ("New offer from Monday").
+
+While one runs:
+
+- The directions say it's planned and drop advice that would undo it (no "No ads running", no
+  scale or pause advice, no pacing or CPL-trend alarms while ads are off). Lead replies are still
+  checked as usual.
+- Pulse checks it was actually done: spend still coming in while ads should be off is a "fix now";
+  spend well above the planned share is a warning.
+- Pacing plans the month day by day (ads off = nothing, 20% = a fifth), so "on budget" means the
+  planned budget.
+- The weekly summary is told about it and won't suggest turning ads back on; client updates say
+  the ads are off or lowered "as planned" and pause while ads are off; the morning email lists
+  them; clients with a plan aren't counted for Friday launches.
+
+Stored in Redis (`pulse:plans`) or `data/plans.json`, the last 50 per client.
+
+## Which deals count
+
+GHL accounts often close deals by moving them to a stage ("Won", "Lost", "Not Qualified") instead
+of setting the deal's status, and keep old imports in an archive pipeline. Pulse handles both:
+
+- **Closed stages**: an open deal in a stage named like Lost, Closed Lost, Not Qualified,
+  Unqualified, Not interested, Declined, DNC, Junk counts as lost; Won, Closed Won, Sold, Signed,
+  Job completed counts as won. So they never show as stuck, in the call list or on the client's
+  report. A deal sitting in a lost stage doesn't count as booked either (those stages usually come
+  last in the pipeline).
+- **Pipelines**: Settings › the client › *Pipelines Pulse uses*. Untick a pipeline to leave it out
+  of deals, stuck deals and revenue. Until that's saved, pipelines named like an archive (Archive,
+  Old CRM, Legacy, Imported, "pre Nov 2026") are left out automatically. The "counts as booked"
+  pipeline is always used.
 
 ## Morning digest
 
@@ -279,6 +323,11 @@ Details:
 - **Show rate**: showed ÷ (showed + no-show), for appointments that took place in the period.
 - **Won revenue**: value of won opportunities belonging to leads created in the period. It keeps
   growing as those leads close, so it isn't compared with the previous period.
+- **Paid ROAS**: won revenue from Meta and Google leads ÷ ad spend. Organic and unattributed wins
+  are in Won revenue but not in ROAS, so the card shows both. With no valued wins from paid leads
+  yet, it shows "–", not 0×.
+- **Leads**: the headline count is every new contact in GHL. The tile also shows paid leads and
+  their change on their own, since organic or imported contacts can swing the total.
 
 ## Where settings are kept
 
@@ -303,6 +352,10 @@ Each source (Meta, Google, GHL leads, GHL pipeline) is cached on its own, in Red
 server instance shares it. Data younger than `CACHE_MINUTES` (default 15) is shown as is. Older
 data, up to `CACHE_STALE_HOURS` (default 3), is shown straight away and refreshed in the
 background; the page says how old it is. Saving settings or "Refresh data" fetches everything fresh.
+
+When a refresh fails (GHL rate limits, a timeout), the last good data from the past 24 hours is
+shown instead, marked "couldn't refresh, data from …", and the morning email says which numbers
+are older. GHL calls are retried up to 5 times with back-off, and `Retry-After` is honoured.
 
 Switching date ranges is instant once the cache is warm:
 
@@ -335,6 +388,9 @@ src/lib/today.ts          Today page: the call on each running campaign, Ads Man
 src/lib/today-data.ts     everything the Today page and the overview's Today card show
 src/lib/updates.ts        client "we're on it" updates: when due, the message
 src/lib/activity.ts       what the team did per client (done, launched, update sent)
+src/lib/deals.ts          closed stages and archive pipelines: which deals count
+src/lib/plans.ts          planned changes storage (plans-shared.ts: dates, labels, budget share)
+src/lib/views.ts          when a client opened their lead report
 src/app/(team)/           the team's pages, behind the login (overview, client, settings, digest)
 src/app/r/[token]/        a client's own lead report, reached by its link only
 src/components/           tiles, tables, funnel, charts (viz.tsx, Sparkline.tsx, TrendChart.tsx)

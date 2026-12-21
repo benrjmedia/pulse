@@ -1,3 +1,4 @@
+import { TIMEZONE } from "@/lib/dates";
 import { DirectionActions, HiddenNote } from "./DirectionActions";
 import { keysOf, knownOwners, todoFor, type Todos } from "@/lib/todo-shared";
 import Link from "next/link";
@@ -88,6 +89,9 @@ export function ChannelDot({ channel }: { channel: Channel }) {
   );
 }
 
+const fmtTime = (at: number) =>
+  new Intl.DateTimeFormat("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit", timeZone: TIMEZONE }).format(new Date(at));
+
 export function SourceBadges({ sources }: { sources: ClientReport["sources"] }) {
   const items: [string, SourceStatus][] = [
     ["Meta", sources.meta],
@@ -95,7 +99,9 @@ export function SourceBadges({ sources }: { sources: ClientReport["sources"] }) 
     ["GHL", sources.ghl],
   ];
   const style = (s: SourceStatus) =>
-    s.state === "live"
+    s.state === "live" && s.refreshFailed
+      ? { background: "var(--warning)" }
+      : s.state === "live"
       ? { background: "var(--good)" }
       : s.state === "error"
         ? { background: "var(--critical)" }
@@ -106,9 +112,9 @@ export function SourceBadges({ sources }: { sources: ClientReport["sources"] }) 
   return (
     <div className="flex flex-wrap items-center gap-3 text-xs text-ink-2">
       {items.map(([name, s]) => (
-        <span key={name} className="inline-flex items-center gap-1.5" title={s.message}>
+        <span key={name} className="inline-flex items-center gap-1.5" title={s.refreshFailed ? `Couldn't refresh: ${s.refreshFailed}` : s.message}>
           <span className="inline-block h-2 w-2 rounded-full" style={style(s)} aria-hidden="true" />
-          {name}: {word[s.state]}
+          {name}: {s.state === "live" && s.refreshFailed ? `couldn't refresh, data from ${s.fetchedAt ? fmtTime(s.fetchedAt) : "earlier"}` : word[s.state]}
         </span>
       ))}
     </div>

@@ -1,3 +1,5 @@
+import { cleanDeals, closedStage } from "./deals";
+import { budgetShare, type Plan } from "./plans-shared";
 import { addDays, daysInMonth, eachDay, localDate, todayLocal } from "./dates";
 import { buildDirections } from "./directions";
 import { ratio } from "./format";
@@ -86,10 +88,13 @@ function analyse(client: ClientConfig, snap: Snapshot, range: DateRange, now: nu
     if (a.status === "showed") showed.add(a.contactId);
   }
   if (rule.mode === "stage" && rule.stageIndex != null) {
-    // Reached the stage, or further, in that pipeline (a deal lost after the visit still counts).
+    // Reached the stage, or further, in that pipeline (a deal lost after the visit, with its status
+    // set to lost, still counts). A deal sitting in a "Lost" or "Not Qualified" stage doesn't: those
+    // stages usually come last in the pipeline, so its position says nothing about a booking.
     const pipeline = norm(client.bookedStage!.pipeline);
     for (const o of snap.ghl.opportunities) {
-      if (o.contactId && norm(o.pipeline) === pipeline && (o.stageIndex >= rule.stageIndex || o.status === "won")) {
+      const reached = o.stageIndex >= rule.stageIndex && closedStage(o.stage) !== "lost";
+      if (o.contactId && norm(o.pipeline) === pipeline && (reached || o.status === "won")) {
         booked.add(o.contactId);
       }
     }
@@ -128,7 +133,7 @@ function analyse(client: ClientConfig, snap: Snapshot, range: DateRange, now: nu
       revenue,
       cpl: paid ? ratio(spend, chLeads.length) : null,
       costPerBooking: paid && bookingTracked ? ratio(spend, bookedCount) : null,
-      roas: paid ? ratio(revenue, spend) : null,
+      roas: paid && revenue > 0 ? ratio(revenue, spend) : null,
       matchRate: paid ? ratio(chLeads.length, platformLeads) : null,
     };
   });
@@ -160,7 +165,9 @@ function analyse(client: ClientConfig, snap: Snapshot, range: DateRange, now: nu
     // Cost metrics only count leads that came from the paid channels.
     cpl: ratio(spend, sum(paid, "ghlLeads")),
     costPerBooking: bookingTracked ? ratio(spend, sum(paid, "booked")) : null,
-    roas: ratio(sum(paid, "revenue"), spend),
+    paidRevenue: sum(paid, "revenue"),
+    // €0 of paid revenue usually means wins aren't valued in GHL yet, not a 0× return: show "–".
+    roas: sum(paid, "revenue") > 0 ? ratio(sum(paid, "revenue"), spend) : null,
   };
 
   return { leads, booked, showed, revenueByContact, channels, totals, bookingTracked, booking: { mode: rule.mode, stage: rule.stage, problem: rule.problem } };
@@ -224,10 +231,14 @@ export function buildReport(
   client: ClientConfig,
   range: DateRange,
   prevRange: DateRange,
-  cur: Snapshot,
-  prev: Snapshot,
+  curRaw: Snapshot,
+  prevRaw: Snapshot,
+  plans: Plan[] = [],
 ): ClientReport {
   const now = Date.now();
+  // Archive pipelines out; deals in a "Won" / "Lost" / "Not qualified" stage count as closed.
+  const cur = cleanDeals(client, curRaw);
+  const prev = cleanDeals(client, prevRaw);
   const a = analyse(client, cur, range, now);
   const before = analyse(client, prev, prevRange, now);
 
@@ -360,8 +371,19 @@ export function buildReport(
     const dim = daysInMonth(today);
     const doneThisMonth = complete.filter((d) => d.date >= monthStart);
     const spentSoFar = coversMonth ? doneThisMonth.reduce((s, d) => s + spendOf(d), 0) : null;
-    const projectedMonth = spentSoFar != null ? spentSoFar + rate * (dim - doneThisMonth.length) : rate * dim;
-    pacing = { avgDailySpend: rate, projectedMonth, spentSoFar, monthlyBudget: client.targets.monthlyBudget };
+    // Planned changes: scale the recent rate to the planned share for each day left, and plan the
+    // month's budget day by day (ads off = 0, budget at 20% = a fifth).
+    const share = (d: string) => budgetShare(plans, d);
+    const monthEnd = addDays(monthStart, dim - 1);
+    const left = eachDay(addDays(monthStart, doneThisMonth.length), monthEnd);
+    const recentShare = lastWeek.length ? lastWeek.reduce((s, d) => s + share(d.date), 0) / lastWeek.length : 1;
+    const budget = client.targets.monthlyBudget;
+    const dayRate = (d: string) => (recentShare > 0 ? (rate * share(d)) / recentShare : budget ? (budget / dim) * share(d) : 0);
+    const planned = plans.length > 0;
+    const rest = planned ? left.reduce((s, d) => s + dayRate(d), 0) : rate * left.length;
+    const projectedMonth = spentSoFar != null ? spentSoFar + rest : planned ? eachDay(monthStart, monthEnd).reduce((s, d) => s + dayRate(d), 0) : rate * dim;
+    const plannedBudget = budget && planned ? eachDay(monthStart, monthEnd).reduce((s, d) => s + (budget / dim) * share(d), 0) : undefined;
+    pacing = { avgDailySpend: rate, projectedMonth, spentSoFar, monthlyBudget: budget, ...(plannedBudget != null && Math.abs(plannedBudget - budget!) > 0.5 ? { plannedBudget } : {}) };
   }
 
   const base = {
@@ -387,6 +409,7 @@ export function buildReport(
     fetchedAt: oldest([cur.meta.status, cur.google.status, cur.ghl.status, prev.meta.status, prev.google.status, prev.ghl.status]),
     speed: speedToLead(a.leads, cur.replies, now, range),
     speedStatus: cur.replies?.status ?? { state: "off" as const },
+    plans,
   };
   const directions = buildDirections(base);
   const critical = directions.filter((d) => d.severity === "critical").length;

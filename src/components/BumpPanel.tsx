@@ -14,6 +14,7 @@ export function BumpPanel({
   link,
   phone,
   hasContact,
+  seen,
 }: {
   slug: string;
   message: string;
@@ -21,6 +22,8 @@ export function BumpPanel({
   /** Digits with country code, or null to let WhatsApp ask who to send it to. */
   phone: string | null;
   hasContact: boolean;
+  /** When the client last opened their report, e.g. "Opened 2h ago, 5 times since Fri 18 Dec". */
+  seen: { text: string; tone: "good" | "muted" };
 }) {
   const [text, setText] = useState(message);
   // A new link (or fresh numbers) changes the message: take it, unless it's been edited.
@@ -74,6 +77,9 @@ export function BumpPanel({
       )}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line pt-3 text-xs">
         <span className="text-ink-2">Their lead report:</span>
+        <span className={`inline-flex items-center whitespace-nowrap rounded-full border border-line px-2 py-0.5 font-medium ${seen.tone === "good" ? "text-good-text" : "text-ink-2"}`} title="Opens by the client. Your team's views and WhatsApp link previews aren't counted.">
+          <EyeIcon /> {seen.text}
+        </span>
         <a href={link} target="_blank" rel="noopener noreferrer" className="font-medium underline underline-offset-2">
           Open
         </a>
@@ -99,6 +105,15 @@ export function BumpPanel({
       </div>
       {error && <p className="text-xs text-bad-text" role="alert">{error}</p>}
     </div>
+  );
+}
+
+function EyeIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true" className="mr-1">
+      <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
   );
 }
 

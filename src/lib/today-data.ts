@@ -8,6 +8,7 @@ import { lastOf } from "./activity-shared";
 import { getAllReports } from "./data";
 import { todayLocal } from "./dates";
 import { DIGEST_RANGE } from "./digest";
+import { planOn } from "./plans-shared";
 import { byPriority, mergeConnectionErrors } from "./priorities";
 import { reportUrl } from "./share";
 import { adCalls, tiredCampaigns } from "./today";
@@ -37,7 +38,7 @@ export async function getToday(fresh = false) {
   const updates = await Promise.all(
     reports.map(async (r) => {
       const log = activity[r.client.slug];
-      const status = updateStatus(r.client, log, today);
+      const status = updateStatus(r.client, log, today, r.plans);
       const link = await reportUrl(r.client).catch(() => null);
       return { r, status, sentToday: status.daysSince === 0, message: updateMessage(weekBySlug.get(r.client.slug) ?? r, log, link, today, friday) };
     }),
@@ -50,12 +51,15 @@ export async function getToday(fresh = false) {
     .map((r) => {
       const last = lastOf(activity[r.client.slug], "launch")?.at;
       const running = r.adsRunning.meta || r.adsRunning.google;
-      return { r, last, running, launched: last != null && isThisWeek(last, today), tired: tiredCampaigns(r) };
+      // A planned change (ads off, lower budget) takes the client out of this Friday's launches.
+      const plan = planOn(r.plans, today);
+      const planned = plan.off ?? plan.budget;
+      return { r, last, running, planned, launched: last != null && isThisWeek(last, today), tired: tiredCampaigns(r) };
     })
     // Still to launch first (most tired campaigns first), then launched, then clients with no ads running.
-    .sort((a, b) => Number(b.running) - Number(a.running) || Number(a.launched) - Number(b.launched) || b.tired.length - a.tired.length);
+    .sort((a, b) => Number(b.running && !b.planned) - Number(a.running && !a.planned) || Number(a.launched) - Number(b.launched) || b.tired.length - a.tired.length);
   // A client whose ads are all off has nothing to launch on Friday.
-  const toLaunch = launches.filter((l) => l.running && !l.launched);
+  const toLaunch = launches.filter((l) => l.running && !l.planned && !l.launched);
 
   return { today, friday, isFriday: today === friday, afterFriday: today > friday, now, todos, directions, openTodos, calls, toDecide, updates, due, launches, toLaunch };
 }

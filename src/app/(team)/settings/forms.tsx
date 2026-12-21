@@ -1,5 +1,6 @@
 "use client";
 
+import { closedStage, ignoredPipelines, looksArchived } from "@/lib/deals";
 import { startTransition, useActionState, useEffect, useRef } from "react";
 import type { FieldStatus } from "@/lib/settings";
 import type { PipelineInfo } from "@/lib/types";
@@ -137,6 +138,8 @@ export interface ClientValues {
   googleAdsCustomerId: string;
   ghlLocationId: string;
   bookedStage: string;
+  /** JSON array of pipeline names left out, or "" for the default (archive-looking ones). */
+  ignoredPipelines: string;
   contactName: string;
   contactPhone: string;
   updateEvery: string;
@@ -200,16 +203,19 @@ function BookedStageSelect({ value, pipelines, isNew, problem }: { value: string
       ? `Couldn't load the stages from GHL: ${problem}`
       : !pipelines.length
         ? "No pipelines found in GHL for this client yet."
-        : "A lead counts as booked once its deal reaches this stage or a later one, or is won (a deal lost after that point still counts).";
+        : "A lead counts as booked once its deal reaches this stage or a later one, or is won. A deal marked lost after that point still counts; one sitting in a \"Lost\" or \"Not Qualified\" stage doesn't.";
   return (
     <div className="space-y-1">
       <label htmlFor="c-bookedStage" className="text-xs font-medium">Counts as booked when</label>
       <select id="c-bookedStage" name="bookedStage" defaultValue={value} className="input">
         <option value="">They book a GHL calendar appointment</option>
+        <option disabled>Or their deal reaches a stage (or a later one):</option>
         {pipelines.map((p) => (
           <optgroup key={p.name} label={p.name}>
             {p.stages.map((st) => (
-              <option key={st} value={stageValue(p.name, st)}>Their deal reaches “{st}”</option>
+              <option key={st} value={stageValue(p.name, st)}>
+                {p.name} › {st}
+              </option>
             ))}
           </optgroup>
         ))}
@@ -218,6 +224,53 @@ function BookedStageSelect({ value, pipelines, isNew, problem }: { value: string
         )}
       </select>
       <p className="text-xs text-ink-2">{help}</p>
+    </div>
+  );
+}
+
+/**
+ * Which GHL pipelines count. Unticked ones (by default, any that look like an imported archive)
+ * are left out of deals, stuck deals and revenue. Also lists the stages Pulse treats as closed.
+ */
+function PipelinePicker({ pipelines, ignoredValue, bookedValue }: { pipelines: PipelineInfo[]; ignoredValue: string; bookedValue: string }) {
+  let saved: string[] | undefined;
+  let booked: { pipeline: string; stage: string } | undefined;
+  try {
+    saved = ignoredValue ? JSON.parse(ignoredValue) : undefined;
+  } catch {}
+  try {
+    booked = bookedValue ? JSON.parse(bookedValue) : undefined;
+  } catch {}
+  const ignored = ignoredPipelines({ ignoredPipelines: saved, bookedStage: booked }, pipelines);
+  return (
+    <div className="space-y-1.5 border-t border-line pt-3">
+      <input type="hidden" name="pipelinesShown" value={JSON.stringify(pipelines.map((p) => p.name))} />
+      <div className="text-xs font-medium">Pipelines Pulse uses</div>
+      <ul className="space-y-1.5">
+        {pipelines.map((p) => {
+          const closed = p.stages.map((st) => [st, closedStage(st)] as const).filter(([, c]) => c);
+          return (
+            <li key={p.name}>
+              <label className="flex items-start gap-2 text-sm">
+                <input type="checkbox" name="usePipeline" value={p.name} defaultChecked={!ignored.has(p.name.trim().toLowerCase())} className="mt-1" />
+                <span>
+                  {p.name}
+                  {looksArchived(p.name) && <span className="text-xs text-ink-2"> · looks like an archive</span>}
+                  {closed.length > 0 && (
+                    <span className="block text-xs text-ink-2">
+                      Closed stages: {closed.map(([st, c]) => `${st} (${c})`).join(", ")}
+                    </span>
+                  )}
+                </span>
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="text-xs text-ink-2">
+        Unticked pipelines are left out of deals, stuck deals and revenue. Deals in a closed stage count as won or lost even if GHL
+        still has them open, so they never show as stuck or in the call list.
+      </p>
     </div>
   );
 }
@@ -323,6 +376,7 @@ export function ClientForm({
         <h2 className="text-sm font-semibold">Bookings</h2>
         <p className="-mt-2 text-xs text-ink-2">Booked, booking rate and cost per booking are counted this way.</p>
         <BookedStageSelect value={v("bookedStage")} pipelines={pipelines} isNew={isNew} problem={pipelineProblem} />
+        {pipelines.length > 0 && <PipelinePicker pipelines={pipelines} ignoredValue={v("ignoredPipelines")} bookedValue={v("bookedStage")} />}
       </fieldset>
 
       <fieldset className="card space-y-3 p-4">

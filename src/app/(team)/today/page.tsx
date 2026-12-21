@@ -8,6 +8,7 @@ import { Bar, CplMeter } from "@/components/viz";
 import { waNumber } from "@/lib/bump";
 import { localDate, prettyDate } from "@/lib/dates";
 import { money, num } from "@/lib/format";
+import { planLabel } from "@/lib/plans-shared";
 import { firstStep } from "@/lib/priorities";
 import { CALLS, campaignLink, type CallTone } from "@/lib/today";
 import { getToday } from "@/lib/today-data";
@@ -76,7 +77,7 @@ async function Today() {
                       <span className="min-w-0">
                         <span className="block truncate text-sm font-semibold">{r.client.name}</span>
                         <span className="text-xs text-ink-2">
-                          {status.every === 0 ? "Updates off" : status.every === 1 ? "Daily" : "Every other day"}
+                          {status.paused ? "Paused while ads are off" : status.every === 0 ? "Updates off" : status.every === 1 ? "Daily" : "Every other day"}
                           {" · "}
                           {status.last == null ? "none sent yet" : sentToday ? "sent today" : `last sent ${status.daysSince === 1 ? "yesterday" : `${status.daysSince} days ago`}`}
                         </span>
@@ -166,8 +167,8 @@ async function Today() {
       >
         {launches.length ? (
           <ul className="divide-y divide-line">
-            {launches.map(({ r, last, launched, tired, running }) => (
-              <li key={r.client.slug} className={`flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 ${!running && !launched ? "opacity-60" : ""}`}>
+            {launches.map(({ r, last, launched, tired, running, planned }) => (
+              <li key={r.client.slug} className={`flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 ${(!running || planned) && !launched ? "opacity-60" : ""}`}>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 text-sm font-semibold">
                     {launched ? <SeverityIcon severity="good" size={14} /> : tired.length ? <SeverityIcon severity="warning" size={14} /> : null}
@@ -176,7 +177,11 @@ async function Today() {
                   <div className="mt-0.5 text-xs text-ink-2">
                     {launched ? `Launched this week (${dayName(localDate(last!), { weekday: "short" })})` : last ? `Last launch ${prettyDate(localDate(last))}` : "No launch marked yet"}
                     {" · "}
-                    {running ? `${[r.adsRunning.meta && "Meta", r.adsRunning.google && "Google"].filter(Boolean).join(" and ")} running` : "no ads running, nothing to launch"}
+                    {planned
+                      ? `${planLabel(planned, today)}, not counted`
+                      : running
+                        ? `${[r.adsRunning.meta && "Meta", r.adsRunning.google && "Google"].filter(Boolean).join(" and ")} running`
+                        : "no ads running, nothing to launch"}
                     {tired.length > 0 && !launched && (
                       <>
                         {" · "}
@@ -188,7 +193,7 @@ async function Today() {
                     )}
                   </div>
                 </div>
-                {(running || launched) && <LaunchToggle slug={r.client.slug} launched={launched} />}
+                {((running && !planned) || launched) && <LaunchToggle slug={r.client.slug} launched={launched} />}
               </li>
             ))}
           </ul>

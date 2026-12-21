@@ -1,3 +1,4 @@
+import { getPlans } from "./plans";
 import "server-only";
 import { after } from "next/server";
 import { cacheKey, swr, type Cached } from "./cache";
@@ -13,7 +14,11 @@ import type { ClientConfig, ClientReport, DateRange, PipelineInfo, RangeKey, Rec
 const ok = (v: { status: SourceStatus }) => v.status.state !== "error";
 const stamp = <T extends { status: SourceStatus }>(c: Cached<T>): T => ({
   ...c.value,
-  status: { ...c.value.status, fetchedAt: c.value.status.state === "live" ? c.at : undefined },
+  status: {
+    ...c.value.status,
+    fetchedAt: c.value.status.state === "live" ? c.at : undefined,
+    ...(c.failed ? { refreshFailed: c.failed.status.message ?? "The refresh failed." } : {}),
+  },
 });
 
 /**
@@ -77,7 +82,11 @@ async function getSnapshot(client: ClientConfig, range: DateRange, s: Settings, 
   const ghlStatus: SourceStatus =
     a.status.state === "error" ? a.status
     : p.status.state === "error" ? p.status
-    : { ...a.status, fetchedAt: times.length ? Math.min(...times) : undefined };
+    : {
+        ...a.status,
+        fetchedAt: times.length ? Math.min(...times) : undefined,
+        ...(a.status.refreshFailed || p.status.refreshFailed ? { refreshFailed: a.status.refreshFailed ?? p.status.refreshFailed } : {}),
+      };
   return {
     meta: stamp(meta),
     google: stamp(google),
@@ -148,7 +157,8 @@ export async function getClientReport(slug: string, key: RangeKey, fresh = false
   if (replies) cur.replies = stamp(replies);
   if (recent) cur.recent = recent.value;
   if (!today) warmOtherRanges(client, s, key);
-  return buildReport(client, range, prev, cur, before);
+  const plans = (await getPlans())[client.slug] ?? [];
+  return buildReport(client, range, prev, cur, before, plans);
 }
 
 export async function getAllReports(key: RangeKey, fresh = false, today?: string): Promise<ClientReport[]> {

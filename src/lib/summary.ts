@@ -12,6 +12,7 @@ import { cache } from "react";
 import { getAllReports, getClientReport } from "./data";
 import { addDays, todayLocal } from "./dates";
 import { errorText, money, num, pct } from "./format";
+import { planLabel, planOn, planSentence, relevantPlans } from "./plans-shared";
 import { byPriority, firstStep } from "./priorities";
 import { loadSettings, type AiCreds } from "./settings";
 import { hasRedis, readJsonFile, redis, writeJsonFile } from "./store";
@@ -85,6 +86,8 @@ Rules:
 - Use only the numbers given. Don't invent figures, campaign names or causes the data doesn't show. If the reason for a change isn't visible, say so briefly.
 - If a data source is failing or not connected, say what that means for the numbers instead of drawing conclusions from them.
 - Small numbers swing a lot. Don't call a change of a few leads a trend.
+- "plannedChanges" are decisions the agency and client made on purpose (ads off for a holiday, a lower budget). Never tell them to undo one, turn ads back on or raise budgets while it runs, and read drops in spend and leads in its light. Still flag leads that need a reply.
+- If no ads are running and there's no planned change, the pause may still be on purpose (a holiday, the client asked). Don't tell them to turn ads back on; say they're off and to confirm it's intended.
 - True CPL is ad spend divided by leads that actually reached GHL from paid channels. "leadsReportedByAds" is what Meta and Google claim, which is often higher.
 - Revenue and won deals only count deals from leads created that week, so the latest week looks lower until those leads close. Don't read a drop in revenue as bad news on its own.
 - Money in the client's currency, rounded to whole units. Percentages as whole numbers.
@@ -103,6 +106,13 @@ const SCHEMA = {
 
 const round = (v: number | null | undefined, d = 2) =>
   v == null || !Number.isFinite(v) ? null : Math.round(v * 10 ** d) / 10 ** d;
+
+/** Plans running now, starting in the next 2 weeks, or that ended in the last week. */
+function relevantPlansFor(r: ClientReport) {
+  const today = todayLocal();
+  const { now, next, past } = relevantPlans(r.plans, today, 7);
+  return [...now, ...next.filter((p) => p.from <= addDays(today, 14)), ...past];
+}
 
 /** The numbers behind the summary, as compact JSON. Exported for tests. */
 export function summaryFacts(r: ClientReport) {
@@ -162,7 +172,9 @@ export function summaryFacts(r: ClientReport) {
       avgDailySpend: round(r.pacing.avgDailySpend),
       projectedMonth: round(r.pacing.projectedMonth),
       monthlyBudget: r.pacing.monthlyBudget ?? null,
+      ...(r.pacing.plannedBudget != null ? { plannedBudgetThisMonth: round(r.pacing.plannedBudget) } : {}),
     },
+    plannedChanges: relevantPlansFor(r).map(planSentence),
     speedToLead: r.speed && {
       leadsMeasured: r.speed.leads,
       noReplyAtAll: r.speed.noReply,
@@ -374,7 +386,9 @@ export function builtinSummary(r: ClientReport): WeeklySummary {
 
   // ---- headline: what matters most
   let headline: string;
-  if (down.length) headline = `${down.map((k) => SOURCE_NAME[k]).join(" and ")} data is missing this week, so the numbers are incomplete.`;
+  const { off, budget: lowered } = planOn(r.plans, todayLocal());
+  if (off && !down.length && todo[0]?.severity !== "critical") headline = sentence(`${planLabel(off, todayLocal())}, as planned`);
+  else if (down.length) headline = `${down.map((k) => SOURCE_NAME[k]).join(" and ")} data is missing this week, so the numbers are incomplete.`;
   else if (todo[0]?.severity === "critical") headline = sentence(`Fix first: ${lower(todo[0].title)}`);
   else if (t.cpl != null && target) {
     headline =
@@ -411,6 +425,8 @@ export function builtinSummary(r: ClientReport): WeeklySummary {
   rate("Show rate", t.showRate, p.showRate);
   moves.sort((a, b) => b.size - a.size);
   const changes = moves.slice(0, 4).map((m) => m.text);
+  // A planned budget cut explains lower spend and fewer leads: say so first.
+  if (lowered && !off) changes.unshift(sentence(`${planLabel(lowered, todayLocal())}, as planned, so expect less spend and fewer leads`));
   if (!p.ghlLeads && !p.spend) changes.push("No numbers for the week before to compare with.");
   else if (!changes.length) changes.push(`Steady against the week before: ${num(t.ghlLeads)} leads, ${money(t.spend, c)} spent.`);
   for (const k of down) changes.push(`${SOURCE_NAME[k]} isn't connected, so its numbers are left out. Fix it in Settings.`);

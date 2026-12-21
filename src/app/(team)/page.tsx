@@ -12,6 +12,7 @@ import { todoFor } from "@/lib/todo-shared";
 import { getTodos } from "@/lib/todos";
 import { getToday } from "@/lib/today-data";
 import { firstStep } from "@/lib/priorities";
+import { planLabel, planOn } from "@/lib/plans-shared";
 import type { ClientReport, Direction } from "@/lib/types";
 import {
   DirectionList, HealthChip, RangeTabs, RefreshLink, Section, SeverityCounts, SeverityIcon, Skeleton, StatTile,
@@ -139,7 +140,10 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/">["search
           value={num(leads)}
           delta={change(leads, prevLeads)}
           trend={{ values: dailyLeads, dates: days, format: "count", label: "Daily leads in GHL, all clients" }}
-          sub={`${num(paid)} from paid ads`}
+          sub={`${num(paid)} from paid ads${(() => {
+            const d = change(paid, prevPaid);
+            return d == null || !prevPaid ? "" : ` (${d >= 0 ? "▲" : "▼"}${pct(Math.abs(d))})`;
+          })()}`}
         />
         <StatTile
           label="True CPL"
@@ -154,7 +158,7 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/">["search
           delta={tracksBookings ? change(booked, prevBooked) : null}
           sub={tracksBookings ? `${pct(ratio(booked, leads))} of leads` : "No GHL calendar bookings"}
         />
-        <StatTile label="Won revenue" value={sumMoney(reports, (r) => r.totals.revenue)} sub="From leads in this period, so far" />
+        <StatTile label="Won revenue" value={sumMoney(reports, (r) => r.totals.revenue)} sub={`From leads in this period, so far · ${sumMoney(reports, (r) => r.totals.paidRevenue)} from paid ads`} />
       </div>
 
       <Section
@@ -219,7 +223,7 @@ async function Overview({ searchParams }: { searchParams: PageProps<"/">["search
                 <th className="num">Target</th>
                 <th className="num">Booked</th>
                 <th className="num">Show rate</th>
-                <th className="num">ROAS</th>
+                <th className="num" title="Won revenue from paid leads ÷ ad spend (organic left out)">Paid ROAS</th>
                 <th>Directions</th>
                 <th>Top priority</th>
               </tr>
@@ -287,6 +291,8 @@ function ClientCard({ r, week, range, open }: { r: ClientReport; week: ClientRep
   const days = r.daily.filter((d) => d.date < today);
   const first = open.find((d) => d.severity !== "info");
   const w = leadWork(week);
+  const { off, budget } = planOn(r.plans, todayLocal());
+  const plan = off ?? budget;
   return (
     <div className="card flex flex-col gap-3 p-4">
       <div className="flex items-start justify-between gap-2">
@@ -295,6 +301,11 @@ function ClientCard({ r, week, range, open }: { r: ClientReport; week: ClientRep
         </Link>
         <HealthChip health={r.health} />
       </div>
+      {plan && (
+        <Link href={`/clients/${r.client.slug}#plans`} className="-mt-1 text-xs text-ink-2 hover:text-ink hover:underline">
+          🗓️ {planLabel(plan, todayLocal())}
+        </Link>
+      )}
       <div className="grid grid-cols-2 gap-3">
         <div>
           <div className="text-xs text-ink-2">Leads</div>

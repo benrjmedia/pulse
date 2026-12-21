@@ -7,6 +7,7 @@ import { BumpPanel } from "@/components/BumpPanel";
 import { cplTone, CplMeter, ToneIcon } from "@/components/viz";
 import { bumpMessage, leadWork, waNumber } from "@/lib/bump";
 import { reportUrl } from "@/lib/share";
+import { getViews } from "@/lib/views";
 import TrendChart from "@/components/TrendChart";
 import { getTodos } from "@/lib/todos";
 import { loadSettings } from "@/lib/settings";
@@ -14,8 +15,10 @@ import { aiProvider, getSummaries } from "@/lib/summary";
 import { WeeklySummaryCard } from "@/components/WeeklySummaryCard";
 import { DirectionList, HealthChip, JumpBar, RangeTabs, RefreshLink, Section, Skeleton, SourceBadges, StatTile } from "@/components/ui";
 import { getClientReport } from "@/lib/data";
-import { parseRangeKey, prettyDate, todayLocal } from "@/lib/dates";
-import { change, money, num, pct } from "@/lib/format";
+import { localDate, parseRangeKey, prettyDate, todayLocal } from "@/lib/dates";
+import { ago, change, money, num, pct } from "@/lib/format";
+import { planLabel, relevantPlans } from "@/lib/plans-shared";
+import { PlansCard } from "@/components/PlansCard";
 
 type Props = PageProps<"/clients/[slug]">;
 
@@ -46,9 +49,17 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
   const dates = days.map((d) => d.date);
   // Signed with APP_SECRET; without it there's no link, but the rest of the page still works.
   const link = await reportUrl(r.client).catch(() => null);
+  const views = (await getViews())[slug];
+  const seen = views
+    ? {
+        tone: "good" as const,
+        text: `Opened ${ago((Date.now() - views.last) / 3_600_000)}${views.count > 1 ? `, ${num(views.count)} times since ${prettyDate(localDate(views.first))}` : ""}`,
+      }
+    : { tone: "muted" as const, text: "Not opened yet" };
   // Lead handling is always the last 7 days, like the client's own report, whatever range is picked.
   const week = key === "7d" ? r : ((await getClientReport(slug, "7d", sp.fresh === "1")) ?? r);
   const work = leadWork(week);
+  const activePlans = relevantPlans(r.plans, today).now;
   const contact = r.client.contactName?.trim().split(/\s+/)[0];
 
   return (
@@ -61,6 +72,11 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
           <div className="mt-0.5 flex flex-wrap items-center gap-3">
             <h1 className="text-xl font-semibold tracking-tight">{r.client.name}</h1>
             <HealthChip health={r.health} />
+            {activePlans.map((p) => (
+              <a key={p.id} href="#plans" className="inline-flex items-center gap-1.5 rounded-full border border-line px-2.5 py-0.5 text-xs font-medium hover:bg-hover">
+                <CalendarIcon /> {planLabel(p, todayLocal())}
+              </a>
+            ))}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-ink-2">
             <span>
@@ -101,7 +117,7 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
           value={num(T.ghlLeads)}
           delta={change(T.ghlLeads, P.ghlLeads)}
           trend={{ values: days.map((d) => d.metaLeads + d.googleLeads + d.otherLeads), dates, format: "count", label: "Daily leads in GHL" }}
-          sub={`The ads report ${num(T.platformLeads)}`}
+          sub={`Paid ${num(T.paidLeads)}${moved(T.paidLeads, P.paidLeads)} · the ads report ${num(T.platformLeads)}`}
         />
         <StatTile
           label="True CPL"
@@ -130,7 +146,13 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
         <StatTile
           label="Won revenue"
           value={money(T.revenue, c)}
-          sub={T.roas != null ? `${num(T.roas, 1)}× return on ad spend so far` : "From leads in this period, so far"}
+          sub={
+            T.spend > 0
+              ? T.roas != null
+                ? `${money(T.paidRevenue, c)} from paid ads · paid ROAS ${num(T.roas, 1)}× (excl. organic)`
+                : "Paid ROAS –: no valued wins from paid leads yet"
+              : "From leads in this period, so far"
+          }
         />
       </div>
 
@@ -150,6 +172,7 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
               link={link}
               phone={waNumber(r.client.contactPhone, c)}
               hasContact={!!contact}
+              seen={seen}
             />
           ) : (
             <p className="px-4 py-3 text-sm text-ink-2">Set APP_SECRET in the environment to make the client&apos;s lead report link.</p>
@@ -169,6 +192,9 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
           <DirectionList directions={r.directions} todos={await getTodos()} openFirst />
         </Section>
         <div className="space-y-5 lg:col-span-5">
+          <Section id="plans" title="Planned changes" sub="Ads off, a lower budget or a note, so Pulse reads the numbers in that light">
+            <PlansCard slug={slug} plans={r.plans} today={todayLocal()} />
+          </Section>
           <Section title="Where leads drop off" sub="Paid leads only, from ad click to won job">
             <Funnel r={r} />
           </Section>
@@ -228,4 +254,19 @@ async function ClientView({ params, searchParams }: Pick<Props, "params" | "sear
       </div>
     </div>
   );
+}
+
+function CalendarIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+      <rect x="2" y="3" width="12" height="11" rx="2" />
+      <path d="M2 7h12M5.5 1.5v3M10.5 1.5v3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** " (▼19%)": the change in paid leads, so a CRM import or organic swing can't hide what the ads did. */
+function moved(now: number, before: number): string {
+  const d = change(now, before);
+  return d == null || !before ? "" : ` (${d >= 0 ? "▲" : "▼"}${pct(Math.abs(d))})`;
 }

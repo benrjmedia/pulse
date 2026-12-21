@@ -16,8 +16,9 @@ import { readSummaries, writeAllSummaries } from "./summary";
 import type { ClientReport, Direction, RangeKey, WeeklySummary } from "./types";
 import { isThisWeek, lastOf, launchDay, type ActivityLog } from "./activity-shared";
 import { getActivity } from "./activity";
-import { todayLocal } from "./dates";
+import { addDays, todayLocal } from "./dates";
 import { updateStatus } from "./updates";
+import { planLabel, planOn, relevantPlans } from "./plans-shared";
 
 export const DIGEST_RANGE: RangeKey = "30d";
 const MAX_PER_CLIENT = 3;
@@ -31,6 +32,10 @@ export interface DigestClient {
   next?: Direction;
   /** Platforms whose connection is failing for this client (listed under Connections). */
   broken: string[];
+  /** Planned changes running now or starting this week: "Ads off until Sun 3 Jan, back Mon 4 Jan · Christmas". */
+  plans?: string[];
+  /** Platforms that didn't refresh, so their numbers are older: "GHL (data from Sun 22:41)". */
+  old?: string[];
   more: number;
   /** Monday only: the summary's headline for the week and the first thing to do. */
   summary?: { headline: string; firstAction?: string };
@@ -65,6 +70,9 @@ export function appUrl(): string | undefined {
   return u ? u.replace(/\/$/, "") : undefined;
 }
 
+const when = (at?: number) =>
+  at ? new Intl.DateTimeFormat("en-GB", { weekday: "short", hour: "2-digit", minute: "2-digit", timeZone: TIMEZONE }).format(new Date(at)) : "earlier";
+
 const HEALTH_ORDER = { at_risk: 0, attention: 1, on_track: 2 } as const;
 
 /** Lead handling is judged on the last 7 days, whatever range the rest of the digest covers. */
@@ -97,9 +105,15 @@ export function buildDigest(
       const broken = (["meta", "google", "ghl"] as const)
         .filter((k) => r.sources[k].state === "error")
         .map((k) => ({ meta: "Meta", google: "Google Ads", ghl: "GHL" })[k]);
+      const soon = relevantPlans(r.plans, today, 0);
+      const plans = [...soon.now, ...soon.next.filter((p) => p.from <= addDays(today, 7))].map((p) => planLabel(p, today));
+      const old = (["meta", "google", "ghl"] as const)
+        .filter((k) => r.sources[k].state === "live" && r.sources[k].refreshFailed)
+        .map((k) => `${({ meta: "Meta", google: "Google Ads", ghl: "GHL" })[k]} (data from ${when(r.sources[k].fetchedAt)})`);
       const ws = summaries[r.client.slug];
       return {
-        slug: r.client.slug, name: r.client.name, health: r.health, fixNow: shown, next, broken,
+        slug: r.client.slug, name: r.client.name, health: r.health, fixNow: shown, next, broken, ...(old.length ? { old } : {}),
+        ...(plans.length ? { plans } : {}),
         more: mine.length - shown.length - (next ? 1 : 0),
         ...(ws ? { summary: { headline: ws.headline, firstAction: ws.actions[0] } } : {}),
       };
@@ -112,11 +126,14 @@ export function buildDigest(
     .sort((a, b) => b.noReply - a.noReply || b.waiting - a.waiting)
     .map(({ slug, name, noReply, waiting, within5 }) => ({ slug, name, noReply, waiting, within5 }));
   const named = (r: ClientReport) => ({ slug: r.client.slug, name: r.client.name });
-  const updatesDue = activity ? reports.filter((r) => updateStatus(r.client, activity[r.client.slug], today).due).map(named) : [];
+  const updatesDue = activity ? reports.filter((r) => updateStatus(r.client, activity[r.client.slug], today, r.plans).due).map(named) : [];
   const launch =
     activity && today === launchDay(today)
       ? reports
-          .filter((r) => (r.adsRunning.meta || r.adsRunning.google) && !isThisWeek(lastOf(activity[r.client.slug], "launch")?.at ?? 0, today))
+          .filter((r) => {
+            const plan = planOn(r.plans, today);
+            return (r.adsRunning.meta || r.adsRunning.google) && !plan.off && !plan.budget && !isThisWeek(lastOf(activity[r.client.slug], "launch")?.at ?? 0, today);
+          })
           .map(named)
       : [];
   return {
@@ -178,11 +195,13 @@ export function digestText(d: Digest, style: Style): string {
     const icon = c.health === "at_risk" ? "🔴" : c.health === "attention" ? "🟠" : "✅";
     const label = c.health === "at_risk" ? "at risk" : c.health === "attention" ? "needs attention" : "on track";
     lines.push("", `${icon} *${link(`/clients/${c.slug}`, c.name)}* · ${label}`);
+    for (const p of c.plans ?? []) lines.push(`🗓️ ${esc(p)}`);
     if (c.summary) {
       lines.push(`📝 ${esc(c.summary.headline)}`);
       if (c.summary.firstAction) lines.push(`   ↳ ${esc(c.summary.firstAction)}`);
     }
     if (c.broken.length) lines.push(`• ${c.broken.join(" and ")} data missing: see Connections above`);
+    if (c.old?.length) lines.push(`• Couldn't refresh ${c.old.join(" and ")}, so those numbers are older`);
     for (const f of c.fixNow) {
       lines.push(`• ${esc(f.title)}`);
       lines.push(`   ↳ ${esc(firstStep(f))}`);
@@ -251,6 +270,7 @@ export function digestHtml(d: Digest): string {
     const label = c.health === "at_risk" ? "at risk" : c.health === "attention" ? "needs attention" : "on track";
     const name = d.url ? `<a href="${h(`${d.url}/clients/${c.slug}`)}" style="color:#1a73e8">${h(c.name)}</a>` : h(c.name);
     out.push(`<h3 style="margin:20px 0 0;font-size:15px">${icon} ${name} <span style="font-weight:normal;${grey}">· ${label}</span></h3>`);
+    for (const p of c.plans ?? []) out.push(`<p style="margin:4px 0 0">🗓️ ${h(p)}</p>`);
     if (c.summary) {
       out.push(
         `<p style="margin:4px 0 0">📝 ${h(c.summary.headline)}${
@@ -260,6 +280,7 @@ export function digestHtml(d: Digest): string {
     }
     const items: string[] = [];
     if (c.broken.length) items.push(item(`${c.broken.join(" and ")} data missing: see Connections above`));
+    if (c.old?.length) items.push(item(`Couldn't refresh ${c.old.join(" and ")}, so those numbers are older`));
     for (const f of c.fixNow) items.push(item(f.title, firstStep(f)));
     if (c.next) items.push(item(`This week: ${c.next.title}`));
     if (c.more > 0) items.push(`<li style="margin:0;list-style:none;${grey}"><em>+${c.more} more in Pulse</em></li>`);

@@ -117,6 +117,19 @@ export async function clientAction(_prev: FormState, fd: FormData): Promise<Form
     }
   }
 
+  // Pipelines: the ones shown in Settings minus the ticked ones. None shown (GHL not loaded): keep what was saved.
+  let ignoredPipelines: string[] | undefined;
+  let shown: unknown = null;
+  try {
+    shown = JSON.parse(str("pipelinesShown") || "null");
+  } catch {}
+  if (Array.isArray(shown) && shown.length) {
+    const used = new Set(fd.getAll("usePipeline").map(String));
+    ignoredPipelines = shown.map(String).filter((n) => !used.has(n));
+  } else if (originalSlug) {
+    ignoredPipelines = (await loadSettings()).clients.find((c) => c.slug === originalSlug)?.ignoredPipelines;
+  }
+
   const client: ClientConfig = JSON.parse(
     JSON.stringify({
       slug,
@@ -127,6 +140,7 @@ export async function clientAction(_prev: FormState, fd: FormData): Promise<Form
       googleAdsCustomerId: str("googleAdsCustomerId") || undefined,
       ghlLocationId: str("ghlLocationId") || undefined,
       bookedStage,
+      ignoredPipelines,
       contactName: str("contactName") || undefined,
       contactPhone: str("contactPhone").replace(/[^\d+]/g, "") || undefined,
       updateEvery: (["0", "1", "2"].includes(str("updateEvery")) ? Number(str("updateEvery")) : 2) as 0 | 1 | 2,

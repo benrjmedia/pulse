@@ -48,8 +48,9 @@ async function SettingsView({ searchParams }: { searchParams: PageProps<"/settin
       <div>
         <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
         <p className="mt-0.5 text-sm text-ink-2">
-          Connect the ad platforms once, then add each client. Tokens are encrypted before they&apos;re stored and are never
-          shown again, only their last four characters.
+          Connect the ad platforms once, then add each client. Tokens, secrets and API keys are encrypted before they&apos;re
+          stored and are never shown again, only their last four characters. IDs (account IDs, the Google client ID and MCC ID)
+          aren&apos;t secret, so they&apos;re shown in full.
         </p>
       </div>
 

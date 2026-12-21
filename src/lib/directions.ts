@@ -2,7 +2,8 @@
  * The "what do we do about it" layer. Plain rules with numbers in them, so anyone on
  * the team can see why a direction appeared. Tune thresholds here.
  */
-import { daysInMonth, todayLocal } from "./dates";
+import { addDays, daysInMonth, todayLocal } from "./dates";
+import { budgetShare, planLabel, planOn } from "./plans-shared";
 import { change, mins, money, num, pct, ratio, shortDate } from "./format";
 import type { ClientReport, Direction, Severity } from "./types";
 
@@ -14,6 +15,7 @@ const NAMES = { meta: "Meta", google: "Google", ghl: "GoHighLevel" } as const;
 export function buildDirections(r: ReportBase): Direction[] {
   const out: Direction[] = [];
   const { client, totals: T, range } = r;
+  const today = todayLocal();
   const m = (v: number | null | undefined) => money(v, client.currency ?? "GBP");
   const target = client.targets.cpl;
   const perMonth = 30 / range.days;
@@ -360,26 +362,31 @@ export function buildDirections(r: ReportBase): Direction[] {
 
   const p = r.pacing;
   if (anyRunning && p?.monthlyBudget) {
-    const dim = daysInMonth(todayLocal());
-    const share = p.projectedMonth / p.monthlyBudget;
-    if (share > 1.1) {
+    const dim = daysInMonth(today);
+    // With a planned change, compare with the planned month and today's planned daily budget.
+    const budget = p.plannedBudget ?? p.monthlyBudget;
+    const allows = (p.monthlyBudget / dim) * budgetShare(r.plans, today);
+    const of = p.plannedBudget != null ? `${m(budget)} planned budget` : `${m(budget)} budget`;
+    const allowText = p.plannedBudget != null ? `The plan allows ${m(allows)}/day today.` : `The budget allows ${m(allows)}/day.`;
+    const share = budget > 0 ? p.projectedMonth / budget : Infinity;
+    if (share > 1.1 && p.avgDailySpend > allows) {
       add({
         id: "pacing",
         severity: "warning",
         area: "Ads",
-        title: `Overspending: on track for ${m(p.projectedMonth)} vs ${m(p.monthlyBudget)} budget`,
-        why: `${p.spentSoFar != null ? `${m(p.spentSoFar)} spent so far this month, s` : "S"}pending ${m(p.avgDailySpend)}/day over the last week. The budget allows ${m(p.monthlyBudget / dim)}/day.`,
-        action: `Cut daily spend by about ${m(p.avgDailySpend - p.monthlyBudget / dim)} (${pct(1 - 1 / share)}), starting with the highest-CPL campaign.`,
-        impact: p.projectedMonth - p.monthlyBudget,
+        title: `Overspending: on track for ${m(p.projectedMonth)} vs ${of}`,
+        why: `${p.spentSoFar != null ? `${m(p.spentSoFar)} spent so far this month, s` : "S"}pending ${m(p.avgDailySpend)}/day over the last week. ${allowText}`,
+        action: `Cut daily spend by about ${m(p.avgDailySpend - allows)} (${pct(1 - 1 / share)}), starting with the highest-CPL campaign.`,
+        impact: p.projectedMonth - budget,
       });
-    } else if (share < 0.85) {
+    } else if (share < 0.85 && allows > p.avgDailySpend) {
       add({
         id: "pacing",
         severity: "info",
         area: "Ads",
-        title: `Underspending: on track for ${m(p.projectedMonth)} of ${m(p.monthlyBudget)}`,
-        why: `${p.spentSoFar != null ? `${m(p.spentSoFar)} spent so far this month, s` : "S"}pending ${m(p.avgDailySpend)}/day over the last week. The budget allows ${m(p.monthlyBudget / dim)}/day.`,
-        action: `There's room for about ${m(p.monthlyBudget / dim - p.avgDailySpend)}/day more${best ? `. Put it on "${best.name}" (CPL ${m(best.cpl)})` : ", on the campaign with the best CPL"}.`,
+        title: `Underspending: on track for ${m(p.projectedMonth)} of ${of}`,
+        why: `${p.spentSoFar != null ? `${m(p.spentSoFar)} spent so far this month, s` : "S"}pending ${m(p.avgDailySpend)}/day over the last week. ${allowText}`,
+        action: `There's room for about ${m(allows - p.avgDailySpend)}/day more${best ? `. Put it on "${best.name}" (CPL ${m(best.cpl)})` : ", on the campaign with the best CPL"}.`,
       });
     }
   }
@@ -407,5 +414,77 @@ export function buildDirections(r: ReportBase): Direction[] {
     });
   }
 
-  return out.sort((a, b) => ORDER[a.severity] - ORDER[b.severity] || (b.impact ?? 0) - (a.impact ?? 0));
+  return planDirections(r, out, today, add, m).sort((a, b) => ORDER[a.severity] - ORDER[b.severity] || (b.impact ?? 0) - (a.impact ?? 0));
+}
+
+/**
+ * Planned changes (ads off, budget at x%): say so, switch off the advice that would undo them,
+ * and check they've actually been made in the ad accounts.
+ */
+function planDirections(
+  r: ReportBase,
+  out: Direction[],
+  today: string,
+  add: (d: Omit<Direction, "clientSlug" | "clientName">) => void,
+  m: (v: number | null | undefined) => string,
+): Direction[] {
+  const { off, budget } = planOn(r.plans, today);
+  const plan = off ?? budget;
+  if (!plan) return out;
+  // Advice that fights the plan: more budget, "no ads running", spend/lead drops, pacing.
+  const fights = off ? /^(ads-off|no-leads|pacing|cpl-trend|scale-|zero-|fatigue-|ctr-|rank-|highcpl-)/ : /^(scale-|pacing$)/;
+  const kept = out.filter((d) => !fights.test(d.id) || (budget && !off && d.id === "pacing" && d.severity === "warning"));
+  out.length = 0;
+  out.push(...kept);
+  add({
+    id: "plan",
+    severity: "info",
+    area: "Ads",
+    title: `${planLabel(plan, today)} (planned)`,
+    why: off
+      ? "Logged as a planned change, so the drop in spend and leads isn't treated as a problem and ad advice is off until then."
+      : "Logged as a planned change: pacing is checked against the planned budget and scale advice is off until then.",
+    action: "Nothing to do. Leads that still come in need a reply as usual. To change or end it early, use Planned changes on this client's page.",
+  });
+
+  // Has it been done? Look at the complete days since the plan started (up to the last 2).
+  const days = r.daily.filter((d) => d.date >= plan.from && d.date < today).slice(-2);
+  if (!days.length) return out;
+  const spend = days.reduce((s, d) => s + d.metaSpend + d.googleSpend, 0) / days.length;
+  if (off) {
+    if (spend > 5) {
+      add({
+        id: "plan-check",
+        severity: "critical",
+        area: "Ads",
+        title: `Ads should be off, but ${m(spend)}/day is still being spent`,
+        why: `${planLabel(off, today)}. The last ${days.length === 1 ? "day" : `${days.length} days`} still had spend.`,
+        action: "Pause every campaign in Ads Manager and Google Ads, and check for ad sets or campaigns with their own schedule.",
+        impact: spend * 30,
+      });
+    }
+    return out;
+  }
+  // Budget at x%: the planned daily spend, from the monthly budget or the week before the plan.
+  const dim = daysInMonth(today);
+  const before = r.daily.filter((d) => d.date < plan.from && d.date >= addDays(plan.from, -7));
+  const baseline = r.client.targets.monthlyBudget
+    ? r.client.targets.monthlyBudget / dim
+    : before.length >= 3
+      ? before.reduce((s, d) => s + d.metaSpend + d.googleSpend, 0) / before.length
+      : null;
+  if (baseline == null || budget?.pct == null) return out;
+  const expected = (baseline * budget.pct) / 100;
+  if (spend > expected * 1.3 && spend - expected > 5) {
+    add({
+      id: "plan-check",
+      severity: "warning",
+      area: "Ads",
+      title: `Budget should be at ${budget.pct}%, but spend is ${m(spend)}/day (plan: about ${m(expected)})`,
+      why: `${planLabel(budget, today)}. The planned daily spend comes from ${r.client.targets.monthlyBudget ? "the monthly budget" : "the week before the change"}.`,
+      action: `Lower the daily budgets in Ads Manager and Google Ads to about ${m(expected)}/day in total.`,
+      impact: (spend - expected) * 30,
+    });
+  }
+  return out;
 }
